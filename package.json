@@ -1,0 +1,15 @@
+{
+  "name": "bob-harness",
+  "version": "0.1.0",
+  "description": "Uncle Bob 5-Agent TDD/Mutation/CRAP harness with deterministic verification toolchain",
+  "main": "src/index.ts",
+  "type": "module",
+  "scripts": {
+    "test": "bun test",
+    "start": "bun run src/cli.ts",
+    "check:arch": "bun run src/check-arch.ts"
+  },
+  "devDependencies": {
+    "@types/bun": "latest"
+  }
+}
