@@ -87,3 +87,68 @@ export interface ArchitectureReport {
     edges: ArchitectureEdge[];
   };
 }
+
+export interface ArchifyComponentSource {
+  path: string;
+  line?: number;
+  end_line?: number;
+  label?: string;
+}
+
+export interface ArchifyComponent {
+  id: string;
+  type: "backend" | "frontend" | "database" | "external" | "cloud" | "security" | "messagebus";
+  label: string;
+  sublabel?: string;
+  pos: [number, number];
+  size?: [number, number];
+  sources?: ArchifyComponentSource[];
+}
+
+export interface ArchifyConnection {
+  id: string;
+  from: string;
+  to: string;
+  label?: string;
+  variant?: string;
+  fromSide?: "top" | "bottom" | "left" | "right";
+  toSide?: "top" | "bottom" | "left" | "right";
+}
+
+export interface ArchifyBoundary {
+  kind: string;
+  label: string;
+  wraps: string[];
+}
+
+export interface ArchifyCard {
+  dot?: string;
+  title: string;
+  items: string[];
+}
+
+export interface ArchifyArchitectureSpec {
+  schema_version: 1;
+  diagram_type: "architecture";
+  meta: {
+    title: string;
+    subtitle?: string;
+    output?: string;
+    animation?: string;
+    quality_profile?: "standard" | "showcase";
+    repository?: {
+      url: string;
+      revision: string;
+    };
+    views?: Array<{
+      id: string;
+      label: string;
+      focus: string[];
+      note?: string;
+    }>;
+  };
+  components: ArchifyComponent[];
+  boundaries?: ArchifyBoundary[];
+  connections: ArchifyConnection[];
+  cards?: ArchifyCard[];
+}

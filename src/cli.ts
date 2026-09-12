@@ -1,8 +1,10 @@
 #!/usr/bin/env bun
 import { Orchestrator } from "./orchestrator";
-import { createViewerServer } from "./viewer/server";
-import { checkArchitecture } from "./tools/arch";
+import { checkArchitecture, exportToArchifySpec, renderArchifyHtml } from "./tools/arch";
 import { analyzeFileCrap } from "./tools/crap";
+import { execSync } from "node:child_process";
+import { join } from "node:path";
+import { existsSync } from "node:fs";
 
 const args = process.argv.slice(2);
 const command = args[0] || "help";
@@ -29,21 +31,53 @@ async function main() {
     case "view": {
       const storyIndex = args.indexOf("--story");
       const storyId = storyIndex !== -1 ? args[storyIndex + 1] : "story-01";
-      const portIndex = args.indexOf("--port");
-      const port = portIndex !== -1 ? parseInt(args[portIndex + 1], 10) : 3000;
+      const projectIndex = args.indexOf("--project");
+      const projectDir = projectIndex !== -1 ? args[projectIndex + 1] : process.cwd();
 
-      console.log(`Starting Architecture Viewer for ${storyId} on http://localhost:${port}`);
-      createViewerServer({
-        projectDir: process.cwd(),
-        storyId,
-        port,
-      });
+      const runsDir = join(projectDir, ".scratch", "runs", storyId);
+      const htmlPath = join(runsDir, "architecture.html");
+      const jsonPath = join(runsDir, "architecture.json");
+
+      if (!existsSync(htmlPath)) {
+        if (existsSync(jsonPath)) {
+          console.log(`Compiling Archify HTML from ${jsonPath}...`);
+          renderArchifyHtml(jsonPath, htmlPath);
+        } else {
+          console.error(`Error: No architecture artifact found for story: ${storyId}`);
+          console.error(`Expected: ${htmlPath} or ${jsonPath}`);
+          process.exit(1);
+        }
+      }
+
+      console.log(`Opening Archify Architecture diagram: ${htmlPath}`);
+      try {
+        execSync(`open "${htmlPath}"`);
+      } catch {
+        try {
+          execSync(`xdg-open "${htmlPath}"`);
+        } catch {
+          console.log(`Open in browser: file://${htmlPath}`);
+        }
+      }
       break;
     }
 
     case "check-arch": {
       console.log("Running Clean Architecture Boundary Checker...");
       const report = checkArchitecture(process.cwd());
+
+      const htmlIndex = args.indexOf("--html");
+      if (htmlIndex !== -1) {
+        const outHtml = args[htmlIndex + 1] || "architecture.html";
+        const spec = exportToArchifySpec(report, "Clean Architecture Verification");
+        const res = renderArchifyHtml(spec, outHtml);
+        if (res.success) {
+          console.log(`Exported Archify HTML diagram to: ${outHtml}`);
+        } else {
+          console.error(`Warning: Failed to render Archify HTML: ${res.error}`);
+        }
+      }
+
       if (report.passed) {
         console.log(`PASS: Zero architectural violations detected across ${report.graph.nodes.length} modules.`);
         process.exit(0);
@@ -80,7 +114,7 @@ async function main() {
 
 Commands:
   run --story <story-id>      Execute the full 5-stage pipeline for a story
-  view [--story <id>]         Launch interactive architecture viewer on http://localhost:3000
+  view [--story <id>]         Open standalone Archify architecture diagram in default browser
   check-arch                  Verify Clean Architecture inward dependency boundaries
   check-crap --file <path>    Calculate cyclomatic complexity and CRAP score for a file
 `);

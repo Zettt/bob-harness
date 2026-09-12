@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach } from "bun:test";
-import { checkArchitecture, parseImports } from "../src/tools/arch";
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
+import { checkArchitecture, parseImports, exportToArchifySpec, renderArchifyHtml } from "../src/tools/arch";
+import { mkdtempSync, rmSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 
@@ -8,7 +8,7 @@ describe("Architecture Boundary Checker", () => {
   let projectDir: string;
 
   beforeEach(() => {
-    projectDir = mkdtempSync(join(tmpdir(), "bob-arch-test-"));
+    projectDir = mkdtempSync(join(process.cwd(), ".scratch", "test-arch-"));
     mkdirSync(join(projectDir, "src", "domain"), { recursive: true });
     mkdirSync(join(projectDir, "src", "usecases"), { recursive: true });
     mkdirSync(join(projectDir, "src", "adapters"), { recursive: true });
@@ -69,5 +69,53 @@ import type { Config } from "../domain/config";
     expect(report.violations[0].from).toContain("domain/user.ts");
     expect(report.violations[0].to).toContain("adapters/db");
     expect(report.violations[0].rule).toContain("Domain layer cannot import outer layers");
+  });
+
+  it("converts ArchitectureReport into valid Archify architecture specification", () => {
+    writeFileSync(join(projectDir, "src", "domain", "order.ts"), "export interface Order {}");
+    writeFileSync(
+      join(projectDir, "src", "usecases", "create-order.ts"),
+      'import { Order } from "../domain/order";\nexport function create() {}'
+    );
+
+    const report = checkArchitecture(projectDir);
+    const spec = exportToArchifySpec(report, "Order Service Architecture");
+
+    expect(spec.schema_version).toBe(1);
+    expect(spec.diagram_type).toBe("architecture");
+    expect(spec.meta.title).toBe("Order Service Architecture");
+    expect(spec.components.length).toBeGreaterThanOrEqual(2);
+
+    const orderComp = spec.components.find((c) => c.label.includes("order.ts"));
+    expect(orderComp).toBeDefined();
+    expect(orderComp?.type).toBe("backend");
+    expect(orderComp?.sublabel).toBe("DOMAIN");
+
+    // Test evidence-backed spec with sources
+    const evidenceSpec = exportToArchifySpec(report, {
+      title: "Evidence Spec",
+      includeSources: true,
+    });
+    const evidenceOrderComp = evidenceSpec.components.find((c) => c.label.includes("order.ts"));
+    expect(evidenceOrderComp?.sources?.[0].path).toContain("order.ts");
+
+    expect(spec.connections.length).toBeGreaterThanOrEqual(1);
+    expect(spec.cards?.length).toBe(2);
+  });
+
+  it("renders standalone Archify HTML artifact from architecture report", () => {
+    writeFileSync(join(projectDir, "src", "domain", "order.ts"), "export interface Order {}");
+    writeFileSync(
+      join(projectDir, "src", "usecases", "create-order.ts"),
+      'import { Order } from "../domain/order";\nexport function create() {}'
+    );
+
+    const report = checkArchitecture(projectDir);
+    const spec = exportToArchifySpec(report, "Order Service Test");
+    const outHtml = join(projectDir, "arch.html");
+
+    const res = renderArchifyHtml(spec, outHtml);
+    expect(res.success).toBe(true);
+    expect(existsSync(outHtml)).toBe(true);
   });
 });

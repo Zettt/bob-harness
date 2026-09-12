@@ -1,8 +1,13 @@
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { GitManager } from "./git";
-import { checkArchitecture } from "./tools/arch";
 import { assembleStagePrompt } from "./prompts";
+import {
+  checkArchitecture,
+  exportToArchifySpec,
+  renderArchifyHtml,
+  compareArchifyHtml,
+} from "./tools/arch";
 import type { StageName, StageResult, RunManifest } from "./types";
 
 export type StageExecutor = (
@@ -95,6 +100,13 @@ export class Orchestrator {
         },
         "implement passing code and unit tests"
       );
+
+      // Snapshot coder architecture for Delta comparison
+      const preCleanRunDir = join(this.projectDir, ".scratch", "runs", storyId);
+      mkdirSync(preCleanRunDir, { recursive: true });
+      const coderArch = checkArchitecture(this.projectDir);
+      const coderArchifySpec = exportToArchifySpec(coderArch, `Uncle Bob Architecture (Post-Coder) - ${storyId}`);
+      writeFileSync(join(preCleanRunDir, "coder-arch.json"), JSON.stringify(coderArchifySpec, null, 2));
 
       // 3. CLEANER STAGE
       manifest.stages.cleaner = await this.executeStageWithRetry(
@@ -204,5 +216,19 @@ export class Orchestrator {
     // 2. Write architecture graph for viewer
     const arch = checkArchitecture(this.projectDir);
     writeFileSync(join(runDir, "architecture-graph.json"), JSON.stringify(arch, null, 2));
+
+    // 3. Write Archify architecture specification & deliver HTML
+    const archifySpec = exportToArchifySpec(arch, `Uncle Bob Architecture Viewer - ${storyId}`);
+    const archJsonPath = join(runDir, "architecture.json");
+    writeFileSync(archJsonPath, JSON.stringify(archifySpec, null, 2));
+
+    const archHtmlPath = join(runDir, "architecture.html");
+    renderArchifyHtml(archJsonPath, archHtmlPath);
+
+    // 4. Generate Architecture Delta if coder snapshot exists
+    const coderArchPath = join(runDir, "coder-arch.json");
+    if (existsSync(coderArchPath)) {
+      compareArchifyHtml(coderArchPath, archJsonPath, join(runDir, "architecture-delta.html"));
+    }
   }
 }

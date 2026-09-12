@@ -1,61 +1,77 @@
 import { describe, it, expect, afterAll } from "bun:test";
-import { createViewerServer } from "../src/viewer/server";
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
+import { renderArchifyHtml, compareArchifyHtml, exportToArchifySpec, type ArchitectureReport } from "../src/tools/arch";
+import { mkdtempSync, rmSync, writeFileSync, mkdirSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { tmpdir } from "node:os";
 
-describe("Interactive Architecture Viewer Server", () => {
-  const projectDir = mkdtempSync(join(tmpdir(), "bob-viewer-test-"));
+describe("Archify Architecture Delivery & Delta", () => {
+  const projectDir = mkdtempSync(join(process.cwd(), ".scratch", "test-delivery-"));
   const runsDir = join(projectDir, ".scratch", "runs", "test-story");
   mkdirSync(runsDir, { recursive: true });
 
-  const mockGraph = {
-    passed: true,
-    violations: [],
-    graph: {
-      nodes: [
-        { id: "src/domain/user.ts", name: "user.ts", layer: "domain", path: "src/domain/user.ts" },
-        { id: "src/adapters/db.ts", name: "db.ts", layer: "adapters", path: "src/adapters/db.ts" }
-      ],
-      edges: [
-        { from: "src/adapters/db.ts", to: "src/domain/user.ts", isViolation: false }
-      ]
-    }
-  };
-  writeFileSync(join(runsDir, "architecture-graph.json"), JSON.stringify(mockGraph));
-  writeFileSync(join(projectDir, "sample.ts"), "export const a = 1;");
-
-  const server = createViewerServer({
-    projectDir,
-    storyId: "test-story",
-    port: 3999,
-  });
-
   afterAll(() => {
-    server.stop();
     rmSync(projectDir, { recursive: true, force: true });
   });
 
-  it("serves the interactive HTML canvas on GET /", async () => {
-    const res = await server.fetch(new Request("http://localhost/"));
-    expect(res.status).toBe(200);
-    const html = await res.text();
-    expect(html).toContain("Uncle Bob Architecture Viewer");
-    expect(html).toContain("<svg");
+  it("compiles standalone self-contained architecture.html from report spec", () => {
+    const mockReport: ArchitectureReport = {
+      passed: true,
+      violations: [],
+      graph: {
+        nodes: [
+          { id: "src/domain/user.ts", name: "user.ts", layer: "domain", path: "src/domain/user.ts" },
+          { id: "src/adapters/db.ts", name: "db.ts", layer: "adapters", path: "src/adapters/db.ts" },
+        ],
+        edges: [
+          { from: "src/adapters/db.ts", to: "src/domain/user.ts", isViolation: false },
+        ],
+      },
+    };
+
+    const spec = exportToArchifySpec(mockReport, "Uncle Bob Architecture Viewer");
+    const htmlPath = join(runsDir, "architecture.html");
+
+    const res = renderArchifyHtml(spec, htmlPath);
+    expect(res.success).toBe(true);
+    expect(existsSync(htmlPath)).toBe(true);
+
+    const htmlContent = readFileSync(htmlPath, "utf-8");
+    expect(htmlContent).toContain("Uncle Bob Architecture Viewer");
+    expect(htmlContent).toContain("<svg");
   });
 
-  it("serves the architecture graph JSON on GET /api/graph", async () => {
-    const res = await server.fetch(new Request("http://localhost/api/graph"));
-    expect(res.status).toBe(200);
-    const data = await res.json();
-    expect(data.graph.nodes.length).toBe(2);
-    expect(data.graph.edges.length).toBe(1);
-  });
+  it("generates architecture delta comparison between two states without HTTP server", () => {
+    const baseSpec = {
+      schema_version: 1,
+      diagram_type: "architecture",
+      meta: { title: "Base Arch", quality_profile: "standard" },
+      components: [
+        { id: "comp_a", type: "backend", label: "A", pos: [100, 100], size: [140, 50] },
+      ],
+      connections: [],
+    };
+    const headSpec = {
+      schema_version: 1,
+      diagram_type: "architecture",
+      meta: { title: "Head Arch", quality_profile: "standard" },
+      components: [
+        { id: "comp_a", type: "backend", label: "A", pos: [100, 100], size: [140, 50] },
+        { id: "comp_b", type: "backend", label: "B", pos: [300, 100], size: [140, 50] },
+      ],
+      connections: [
+        { id: "conn_a_b", from: "comp_a", to: "comp_b", label: "calls" },
+      ],
+    };
+    const basePath = join(runsDir, "base.json");
+    const headPath = join(runsDir, "head.json");
+    const deltaPath = join(runsDir, "delta.html");
+    writeFileSync(basePath, JSON.stringify(baseSpec));
+    writeFileSync(headPath, JSON.stringify(headSpec));
 
-  it("serves the source code on GET /api/source", async () => {
-    const res = await server.fetch(new Request("http://localhost/api/source?file=sample.ts"));
-    expect(res.status).toBe(200);
-    const text = await res.text();
-    expect(text).toContain("export const a = 1;");
+    const res = compareArchifyHtml(basePath, headPath, deltaPath);
+    expect(res.success).toBe(true);
+    expect(existsSync(deltaPath)).toBe(true);
+
+    const deltaContent = readFileSync(deltaPath, "utf-8");
+    expect(deltaContent).toContain("<svg");
   });
 });

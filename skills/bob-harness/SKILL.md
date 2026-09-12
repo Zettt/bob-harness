@@ -52,11 +52,11 @@ Run the automated pipeline engine via the project CLI. Each stage runs in an iso
 # Run the complete 5-stage pipeline for a given story
 bun run src/cli.ts run --story <story-id> --spec <path/to/spec.md>
 
-# Inspect results in the interactive 3-level architecture visualizer
-bun run src/cli.ts view --port 3000
+# Inspect results in the interactive Archify architecture visualizer
+bun run src/cli.ts view --story <story-id>
 ```
 
-The CLI manages isolated branch creation (`run/<story-id>`), commits stage milestones, runs deterministic tools, and generates a `stage-manifest.json` report.
+The CLI manages isolated branch creation (`run/<story-id>`), commits stage milestones, runs deterministic tools, and generates a `stage-manifest.json` report along with self-contained Archify architecture artifacts (`architecture.html` and `architecture-delta.html`).
 
 ### Mode 2: Interactive Staged Execution
 If guiding the development process interactively, invoke each sub-skill sequentially:
@@ -69,6 +69,15 @@ If guiding the development process interactively, invoke each sub-skill sequenti
 
 ## Direct Tool Commands
 
-- **Architecture Check**: `bun run src/cli.ts check-arch [srcDir]`
+### TypeScript / Bun Tooling
+- **Architecture Check**: `bun run src/cli.ts check-arch [--html <out.html>]`
 - **CRAP Audit**: `bun run src/cli.ts check-crap [srcDir]`
-- **Interactive Visualizer**: `bun run src/cli.ts view [--port 3000]`
+- **Archify Architecture Viewer**: `bun run src/cli.ts view [--story <id>]` (opens `.scratch/runs/<id>/architecture.html` directly in browser)
+
+### Python Native Tooling (`templates/python/`)
+For Python projects (`uv`), use the native AST scripts:
+- **Clean Architecture Boundary Check**: `uv run lint-imports` (via `.importlinter`)
+- **CRAP Audit (CC^2 * (1 - cov)^3 + CC <= 8.0)**: `uv run python scripts/check_crap.py --file <path>`
+- **Diff-Scoped Mutation Testing (100% Kill Rate)**: `uv run python scripts/run_mutation.py --file <path> --range <start> <end>`
+- **Stage Gate Auditor & Manifest Generator**: `uv run python scripts/bob_gate.py --stage <stage> --story <id> [--file <path>]`
+- **Visualizer Graph Exporter**: `uv run python scripts/export_arch_graph.py --package <name> --story <id>`
