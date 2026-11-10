@@ -16,17 +16,17 @@ The harness coordinates 5 sequential stages, each checkpointed with atomic git c
           │
           ▼
 ┌──────────────────┐
-│ 1. bob-specifier │  --> Writes failing unit/acceptance tests (RED)
+│ 1. bob-specifier │  --> Writes failing specifications / unit & acceptance tests (RED)
 └─────────┬────────┘      Commit: [stage:specifier]
           │
           ▼
 ┌──────────────────┐
-│   2. bob-coder   │  --> Writes minimal code to pass tests (GREEN)
+│   2. bob-coder   │  --> Writes minimal passing code (GREEN)
 └─────────┬────────┘      Commit: [stage:coder]
           │
           ▼
 ┌──────────────────┐
-│  3. bob-cleaner  │  --> Enforces Clean Architecture & inward dependencies
+│  3. bob-cleaner  │  --> Enforces Clean Architecture & reduces cyclomatic complexity
 └─────────┬────────┘      Commit: [stage:cleaner]
           │
           ▼
@@ -46,38 +46,41 @@ The harness coordinates 5 sequential stages, each checkpointed with atomic git c
 ## Two Modes of Execution
 
 ### Mode 1: Fully Autonomous Pipeline (CLI Engine)
-Run the automated pipeline engine via the project CLI. Each stage runs in an isolated sub-process with independent context:
+Run the automated pipeline engine via the harness CLI. Each stage runs in an isolated sub-process with independent context:
 
 ```bash
 # Run the complete 5-stage pipeline for a given story
-bun run src/cli.ts run --story <story-id> --spec <path/to/spec.md>
+bun run src/cli.ts run --story <story-id>
 
 # Inspect results in the interactive Archify architecture visualizer
 bun run src/cli.ts view --story <story-id>
 ```
 
-The CLI manages isolated branch creation (`run/<story-id>`), commits stage milestones, runs deterministic tools, and generates a `stage-manifest.json` report along with self-contained Archify architecture artifacts (`architecture.html` and `architecture-delta.html`).
+The CLI manages isolated branch creation (`run/<story-id>`), commits stage milestones, runs deterministic tools, and generates a `manifest.json` report along with self-contained Archify architecture artifacts (`architecture.html` and `architecture-delta.html`).
 
 ### Mode 2: Interactive Staged Execution
 If guiding the development process interactively, invoke each sub-skill sequentially:
 
 1. `bob-specifier`: Formulate tests from requirements without touching production code.
-2. `bob-coder`: Implement minimal production logic until `bun test` passes.
-3. `bob-cleaner`: Reorganize modules along Clean Architecture layers using `bun run src/cli.ts check-arch`.
-4. `bob-hardener`: Audit CRAP scores with `bun run src/cli.ts check-crap` and eliminate survived mutants.
+2. `bob-coder`: Implement minimal production logic until test suite passes green.
+3. `bob-cleaner`: Reorganize modules along Clean Architecture layers using `bun run src/cli.ts check-arch` and reduce complexity.
+4. `bob-hardener`: Audit CRAP scores with `check-crap` and eliminate survived mutants with `check-mutation`.
 5. `bob-qa`: Review the complete diff and sign off the release manifest.
 
 ## Direct Tool Commands
 
 ### TypeScript / Bun Tooling
-- **Architecture Check**: `bun run src/cli.ts check-arch [--html <out.html>]`
-- **CRAP Audit**: `bun run src/cli.ts check-crap [srcDir]`
-- **Archify Architecture Viewer**: `bun run src/cli.ts view [--story <id>]` (opens `.scratch/runs/<id>/architecture.html` directly in browser)
+Execute from the harness repo or pass the harness CLI path:
+- **Architecture Check**: `bun run src/cli.ts check-arch [srcDir] [--html <out.html>]`
+- **CRAP Audit**: `bun run src/cli.ts check-crap [--file <path> | <srcDir>]`
+- **Mutation Testing (100% Kill Rate)**: `bun run src/cli.ts check-mutation --file <path> [--diff] [--range <start> <end>]`
+- **Archify Architecture Viewer**: `bun run src/cli.ts view [--story <id>]`
 
 ### Python Native Tooling (`templates/python/`)
-For Python projects (`uv`), use the native AST scripts:
-- **Clean Architecture Boundary Check**: `uv run lint-imports` (via `.importlinter`)
+For Python projects (`uv`), copy scripts from `templates/python/` into the target project's `scripts/` directory:
+- **Dev Dependencies**: `uv add --dev import-linter radon coverage grimp pytest`
+- **Clean Architecture Boundary Check**: `uv run lint-imports` (configured via `.importlinter`)
 - **CRAP Audit (CC^2 * (1 - cov)^3 + CC <= 8.0)**: `uv run python scripts/check_crap.py --file <path>`
-- **Diff-Scoped Mutation Testing (100% Kill Rate)**: `uv run python scripts/run_mutation.py --file <path> --range <start> <end>`
-- **Stage Gate Auditor & Manifest Generator**: `uv run python scripts/bob_gate.py --stage <stage> --story <id> [--file <path>]`
+- **Diff-Scoped Mutation Testing (100% Kill Rate)**: `uv run python scripts/run_mutation.py --file <path> [--diff] [--range <start> <end>]`
+- **Stage Gate Auditor & Manifest Generator**: `uv run python scripts/bob_gate.py --stage <stage> --story <id> [--file <path>] [--diff]`
 - **Visualizer Graph Exporter**: `uv run python scripts/export_arch_graph.py --package <name> --story <id>`

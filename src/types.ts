@@ -50,13 +50,16 @@ export interface Mutant {
   originalSnippet: string;
   mutatedSnippet: string;
   killed: boolean;
+  output?: string;
 }
 
 export interface MutationReport {
+  file?: string;
   totalMutants: number;
   killedMutants: number;
   survivedMutants: number;
   mutationScore: number;
+  passed: boolean;
   survivors: Mutant[];
 }
 

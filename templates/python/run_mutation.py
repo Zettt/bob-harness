@@ -43,8 +43,40 @@ DEFAULT_MUTATOR_RULES = [
 ]
 
 
-def strip_strings(line: str) -> str:
-    return re.sub(r"(\".*?\"|'.*?')", '""', line)
+def mutate_line_avoiding_strings(line: str, pattern: re.Pattern, replacement: str) -> str:
+    """Mutate line avoiding occurrences inside quoted string literals."""
+    tokens = re.split(r"(\".*?\"|'.*?')", line)
+    for idx, token in enumerate(tokens):
+        if idx % 2 == 1:
+            # String literal segment, leave unchanged
+            continue
+        if pattern.search(token):
+            mutated_token = pattern.sub(replacement, token, count=1)
+            tokens[idx] = mutated_token
+            return "".join(tokens)
+    return line
+
+
+def get_git_diff_ranges(target_file: Path) -> set[int]:
+    """Extract line numbers modified in git diff HEAD for target file."""
+    try:
+        res = subprocess.run(
+            ["git", "diff", "-U0", "HEAD", "--", str(target_file)],
+            capture_output=True,
+            text=True,
+        )
+        if res.returncode != 0:
+            return set()
+        
+        modified_lines: set[int] = set()
+        for match in re.finditer(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@", res.stdout, re.MULTILINE):
+            start = int(match.group(1))
+            count = int(match.group(2)) if match.group(2) is not None else 1
+            for ln in range(start, start + count):
+                modified_lines.add(ln)
+        return modified_lines
+    except Exception:
+        return set()
 
 
 def generate_mutants(file_path: Path, lines_to_mutate: set[int] | None = None) -> list[Mutant]:
@@ -73,26 +105,23 @@ def generate_mutants(file_path: Path, lines_to_mutate: set[int] | None = None) -
         if not trimmed or trimmed.startswith("#"):
             continue
 
-        code_without_strings = strip_strings(line)
-
         for rule_name, pattern, replacement in DEFAULT_MUTATOR_RULES:
             if trimmed.startswith("for ") and rule_name == "InToNotIn":
                 continue
 
-            if pattern.search(code_without_strings):
-                mutated_line = pattern.sub(replacement, line, count=1)
-                if mutated_line != line:
-                    mutants.append(
-                        Mutant(
-                            id=f"mutant-{counter}",
-                            file=str(file_path),
-                            line=idx,
-                            mutator_name=rule_name,
-                            original_snippet=line.strip(),
-                            mutated_snippet=mutated_line.strip(),
-                        )
+            mutated_line = mutate_line_avoiding_strings(line, pattern, replacement)
+            if mutated_line != line:
+                mutants.append(
+                    Mutant(
+                        id=f"mutant-{counter}",
+                        file=str(file_path),
+                        line=idx,
+                        mutator_name=rule_name,
+                        original_snippet=line.strip(),
+                        mutated_snippet=mutated_line.strip(),
                     )
-                    counter += 1
+                )
+                counter += 1
 
     return mutants
 
@@ -130,7 +159,7 @@ def evaluate_mutants(
                 continue
 
             pattern, repl = mutator_dict[mutant.mutator_name]
-            mutated_line = pattern.sub(repl, curr_line, count=1)
+            mutated_line = mutate_line_avoiding_strings(curr_line, pattern, repl)
             if mutated_line == curr_line:
                 continue
 
@@ -164,6 +193,7 @@ def main():
     parser.add_argument("--json", action="store_true", help="Output results as JSON")
     parser.add_argument("--max-mutants", type=int, default=50, help="Maximum mutants to evaluate")
     parser.add_argument("--range", nargs=2, type=int, metavar=("START", "END"), help="Line range to mutate")
+    parser.add_argument("--diff", action="store_true", help="Scope mutations to lines modified in git diff")
 
     args = parser.parse_args()
     test_cmd = shlex.split(args.test_cmd) if isinstance(args.test_cmd, str) else args.test_cmd
@@ -173,7 +203,9 @@ def main():
         sys.exit(1)
 
     lines_to_mutate = None
-    if args.range:
+    if args.diff:
+        lines_to_mutate = get_git_diff_ranges(args.file)
+    elif args.range:
         lines_to_mutate = set(range(args.range[0], args.range[1] + 1))
 
     print(f"Generating mutants for {args.file}...")

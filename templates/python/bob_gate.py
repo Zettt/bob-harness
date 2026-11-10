@@ -24,47 +24,60 @@ def audit_gate(
     story_id: str,
     target_file: Path | None = None,
     line_range: tuple[int, int] | None = None,
+    use_git_diff: bool = False,
 ) -> dict:
     timestamp = datetime.datetime.now(datetime.timezone.utc).isoformat()
     passed = False
     details = ""
 
     if stage == "specifier":
-        # Check acceptance.feature or red test exists
         feature_path = Path(f"specs/{story_id}/acceptance.feature")
         qa_doc = Path(f"specs/{story_id}/qa_procedure.md")
-        if feature_path.exists() and qa_doc.exists():
+        test_dir = Path("test")
+        has_tests = test_dir.exists() and any(test_dir.glob("*.py"))
+        if (feature_path.exists() and qa_doc.exists()) or has_tests:
             passed = True
-            details = f"Verified {feature_path} and {qa_doc}"
+            details = f"Verified specifications in specs/{story_id}/ or test/"
         else:
-            details = f"Missing specs in specs/{story_id}/"
+            details = f"Missing specifications in specs/{story_id}/ and test/"
 
     elif stage == "coder":
-        # Run pytest to verify all tests pass green
         success, out = run_cmd(["uv", "run", "pytest", "-q"])
         passed = success
         details = "All pytest suites passing green" if success else f"Pytest failed: {out[-300:]}"
 
     elif stage == "cleaner":
-        # Run import-linter to verify clean architecture
         success, out = run_cmd(["uv", "run", "lint-imports"])
         passed = success
         details = "Zero Clean Architecture boundary violations" if success else f"Import linter failed:\n{out}"
 
     elif stage == "hardener":
-        # Run CRAP audit on target file
         if not target_file or not target_file.exists():
             return {"stage": stage, "passed": False, "error": "Target file required for hardener"}
         
-        cmd = ["uv", "run", "python", "scripts/check_crap.py", "--file", str(target_file)]
+        # 1. CRAP audit
+        crap_cmd = ["uv", "run", "python", "scripts/check_crap.py", "--file", str(target_file)]
         if line_range:
-            cmd.extend(["--range", str(line_range[0]), str(line_range[1])])
-        crap_success, crap_out = run_cmd(cmd)
-        passed = crap_success
-        details = "CRAP <= 8.0 satisfied" if crap_success else f"CRAP audit failed:\n{crap_out}"
+            crap_cmd.extend(["--range", str(line_range[0]), str(line_range[1])])
+        crap_success, crap_out = run_cmd(crap_cmd)
+
+        # 2. Mutation testing audit
+        mut_cmd = ["uv", "run", "python", "scripts/run_mutation.py", "--file", str(target_file)]
+        if use_git_diff:
+            mut_cmd.append("--diff")
+        elif line_range:
+            mut_cmd.extend(["--range", str(line_range[0]), str(line_range[1])])
+        mut_success, mut_out = run_cmd(mut_cmd)
+
+        passed = crap_success and mut_success
+        if not crap_success:
+            details = f"CRAP audit failed:\n{crap_out}"
+        elif not mut_success:
+            details = f"Mutation audit failed (mutants survived):\n{mut_out}"
+        else:
+            details = "CRAP <= 8.0 and 100% mutation kill rate verified"
 
     elif stage == "qa":
-        # Full regression check + git log audit
         success_test, _ = run_cmd(["uv", "run", "pytest", "-q"])
         success_arch, _ = run_cmd(["uv", "run", "lint-imports"])
         passed = success_test and success_arch
@@ -86,11 +99,12 @@ def main():
     parser.add_argument("--story", required=True, help="Story ID")
     parser.add_argument("--file", "-f", type=Path, default=None, help="Target file under verification")
     parser.add_argument("--range", nargs=2, type=int, metavar=("START", "END"), help="Line range to audit")
+    parser.add_argument("--diff", action="store_true", help="Scope audit to modified lines from git diff")
     parser.add_argument("--manifest-dir", type=Path, default=Path(".scratch/runs"))
 
     args = parser.parse_args()
     line_range = tuple(args.range) if args.range else None
-    report = audit_gate(args.stage, args.story, args.file, line_range=line_range)
+    report = audit_gate(args.stage, args.story, args.file, line_range=line_range, use_git_diff=args.diff)
 
     run_dir = args.manifest_dir / args.story
     run_dir.mkdir(parents=True, exist_ok=True)

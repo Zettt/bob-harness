@@ -15,29 +15,33 @@ The QA agent acts as an independent release authority. It does not write new fea
    - `[stage:cleaner]` exists.
    - `[stage:hardener]` exists.
 2. **Deterministic Verification**:
-   - `bun test 2>&1` passes with zero failures.
-   - `bun run src/cli.ts check-arch` reports zero violations.
-   - `bun run src/cli.ts check-crap` reports zero functions with score > 8.
+   - Test suite passes with zero failures (`bun test` or `uv run pytest`).
+   - Clean Architecture check reports zero violations (`check-arch` or `lint-imports`).
+   - CRAP audit reports zero functions with score > 8 (`check-crap`).
+   - Mutation testing confirms 100% kill rate on modified code (`check-mutation` or `run_mutation.py`).
 3. **Diff Audit Against Spec**:
    - Inspect `git diff main...HEAD`.
    - Verify no scope creep, dead code, debug logging, or missing edge cases.
 4. **Sign Off & Manifest**:
-   - Produce or verify `stage-manifest.json`.
+   - Verify `manifest.json` or run `bob_gate.py --stage qa`.
    - Issue final approval commit.
 
 ## Commands
 
-1. Full regression check:
-   ```bash
-   bun test 2>&1
-   bun run src/cli.ts check-arch src/
-   bun run src/cli.ts check-crap src/
-   ```
-2. Inspect branch history:
-   ```bash
-   git log --oneline main..HEAD
-   ```
-3. Create QA milestone commit:
-   ```bash
-   git commit --allow-empty -m "[stage:qa] sign off story <story-id> with zero regressions"
-   ```
+### TypeScript / Bun
+```bash
+bun test 2>&1
+bun run src/cli.ts check-arch src/
+bun run src/cli.ts check-crap src/
+```
+
+### Python / uv
+```bash
+uv run python scripts/bob_gate.py --stage qa --story <story-id>
+```
+
+### Inspect Git History & Commit Signoff
+```bash
+git log --oneline main..HEAD
+git commit --allow-empty -m "[stage:qa] sign off story <story-id> with zero regressions"
+```
