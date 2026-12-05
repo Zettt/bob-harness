@@ -12,9 +12,13 @@ It is inspired by Robert C. ("Uncle Bob") Martin's approach discussed with Matt 
 - **Ephemeral Agents ("Born, Do Task, Die")**: Each stage runs with a single responsibility and a clean context to prevent context contamination and lost-in-the-middle degradation.
 - **Agile Iteration over Plan-Maxing**: Small iterative stories with continuous verification and atomic stage commits replace heavy upfront specification loops.
 
+Because you've seen many of the same kinds of skill packs, here's a little story about how I use it in my own work:
+
+Often, for existing codebases, I realize that I've been going at this for too long already, and the agent produced a lot of code. No one ever checked it against objective criteria to measure "good software quality". This is when I run an *audit* using the bob-harness skill. I tell the agent to record the current state, and then use its tools to calculate the CRAP score, check for Clean Architecture violations. The agent then produces a report of what it found, and I can use that to decide whether to refactor, rewrite, or accept the code as-is. Often I can just tell it to clean up the mess, and it will improve the scores. This can take longer in large codebases, but it is worth the wait, especially because I'd rather run this step in those instances, before shipping anything.
+
 ## Pipeline Stages & Deterministic Gates
 
-```
+```md
 [Story / Requirement]
           │
           ▼
