@@ -4,9 +4,13 @@ A standalone AI agent skill pack and deterministic verification CLI implementing
 
 ## Overview & Origin
 
-Bob Harness is grounded in Robert C. ("Uncle Bob") Martin's software craftsmanship principles: test-driven development (Red-Green-Refactor), Clean Architecture's Inward Dependency Rule, and strict separation of concerns.
+Bob Harness is a skill pack and deterministic verification CLI designed to produce maintainable, verified code from AI coding agents without bottlenecking on manual human code review.
 
-Instead of relying on a single long-running agent session or prompt-only guardrails, the harness enforces an ephemeral multi-agent lifecycle ("born, do task, die"). Each stage runs with a single responsibility, checkpoints progress with an atomic git commit, and passes a deterministic verification gate before the next stage begins.
+It is inspired by Robert C. ("Uncle Bob") Martin's approach discussed with Matt Pocock in [LIVE: Uncle Bob on Software Fundamentals in the Age of AI](https://www.youtube.com/watch?v=zcLPGC-tvgk) (August 19, 2026), grounded in TDD (Red-Green-Refactor), Clean Architecture's Inward Dependency Rule, and strict separation of concerns:
+
+- **Automated Straightjackets over Manual Review**: Because AI agents generate code faster than humans can review it, the harness enforces deterministic static and dynamic gates (Clean Architecture boundary checks, CRAP complexity/coverage limits, and AST mutation testing) instead of prompt-only guardrails.
+- **Ephemeral Agents ("Born, Do Task, Die")**: Each stage runs with a single responsibility and a clean context to prevent context contamination and lost-in-the-middle degradation.
+- **Agile Iteration over Plan-Maxing**: Small iterative stories with continuous verification and atomic stage commits replace heavy upfront specification loops.
 
 ## Pipeline Stages & Deterministic Gates
 
