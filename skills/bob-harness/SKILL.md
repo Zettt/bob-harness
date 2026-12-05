@@ -49,11 +49,11 @@ The harness coordinates 5 sequential stages, each checkpointed with atomic git c
 Run the automated pipeline engine via the harness CLI. Each stage runs in an isolated sub-process with independent context:
 
 ```bash
-# Run the complete 5-stage pipeline for a given story
-bun run src/cli.ts run --story <story-id>
+# Run the complete 5-stage pipeline for a given story (or `bun run src/cli.ts ...`)
+bob-harness run --story <story-id>
 
 # Inspect results in the interactive Archify architecture visualizer
-bun run src/cli.ts view --story <story-id>
+bob-harness view --story <story-id>
 ```
 
 The CLI manages isolated branch creation (`run/<story-id>`), commits stage milestones, runs deterministic tools, and generates a `manifest.json` report along with self-contained Archify architecture artifacts (`architecture.html` and `architecture-delta.html`).
@@ -70,11 +70,11 @@ If guiding the development process interactively, invoke each sub-skill sequenti
 ## Direct Tool Commands
 
 ### TypeScript / Bun Tooling
-Execute from the harness repo or pass the harness CLI path:
-- **Architecture Check**: `bun run src/cli.ts check-arch [srcDir] [--html <out.html>]`
-- **CRAP Audit**: `bun run src/cli.ts check-crap [--file <path> | <srcDir>]`
-- **Mutation Testing (100% Kill Rate)**: `bun run src/cli.ts check-mutation --file <path> [--diff] [--range <start> <end>]`
-- **Archify Architecture Viewer**: `bun run src/cli.ts view [--story <id>]`
+Execute using `bob-harness` (when linked via `bun link`) or `bun run src/cli.ts` from the harness repository:
+- **Architecture Check**: `bob-harness check-arch [srcDir] [--html <out.html>]`
+- **CRAP Audit**: `bob-harness check-crap [--file <path> | <srcDir>]`
+- **Mutation Testing (100% Kill Rate)**: `bob-harness check-mutation --file <path> [--diff] [--range <start> <end>]`
+- **Archify Architecture Viewer**: `bob-harness view [--story <id>]`
 
 ### Python Native Tooling (`templates/python/`)
 For Python projects (`uv`), copy scripts from `templates/python/` into the target project's `scripts/` directory:

@@ -283,6 +283,7 @@ export function exportToArchifySpec(
     subtitle: report.passed
       ? "Clean Architecture: 0 Violations"
       : `${report.violations.length} Boundary Violation(s) Detected`,
+    output: "architecture.html",
     animation: "trace",
     quality_profile: "standard",
     views: [
@@ -341,8 +342,14 @@ export function findArchifyCli(): string {
     return process.env.ARCHIFY_PATH;
   }
   const home = homedir();
-  const agentPath = join(home, ".agents", "skills", "archify", "bin", "archify.mjs");
-  if (existsSync(agentPath)) return agentPath;
+  const homeCandidates = [
+    join(home, ".agents", "skills", "archify", "bin", "archify.mjs"),
+    join(home, ".skills-manager", "skills", "archify", "bin", "archify.mjs"),
+    join(home, ".gemini", "config", "skills", "archify", "bin", "archify.mjs"),
+  ];
+  for (const candidate of homeCandidates) {
+    if (existsSync(candidate)) return candidate;
+  }
 
   const localPath = join(process.cwd(), "node_modules", "@tt-a1i", "archify", "bin", "archify.mjs");
   if (existsSync(localPath)) return localPath;

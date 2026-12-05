@@ -8,7 +8,9 @@ describe("Architecture Boundary Checker", () => {
   let projectDir: string;
 
   beforeEach(() => {
-    projectDir = mkdtempSync(join(process.cwd(), ".scratch", "test-arch-"));
+    const scratchDir = join(process.cwd(), ".scratch");
+    mkdirSync(scratchDir, { recursive: true });
+    projectDir = mkdtempSync(join(scratchDir, "test-arch-"));
     mkdirSync(join(projectDir, "src", "domain"), { recursive: true });
     mkdirSync(join(projectDir, "src", "usecases"), { recursive: true });
     mkdirSync(join(projectDir, "src", "adapters"), { recursive: true });

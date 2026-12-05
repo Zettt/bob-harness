@@ -4,10 +4,21 @@
   "description": "Uncle Bob 5-Agent TDD/Mutation/CRAP harness with deterministic verification toolchain",
   "main": "src/index.ts",
   "type": "module",
+  "bin": {
+    "bob-harness": "./src/cli.ts"
+  },
+  "keywords": [
+    "agent-skills",
+    "tdd",
+    "clean-architecture",
+    "mutation-testing",
+    "crap-score",
+    "bob-harness"
+  ],
   "scripts": {
     "test": "bun test",
     "start": "bun run src/cli.ts",
-    "check:arch": "bun run src/check-arch.ts"
+    "check:arch": "bun run src/cli.ts check-arch"
   },
   "devDependencies": {
     "@types/bun": "latest"

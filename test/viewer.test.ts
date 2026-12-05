@@ -4,7 +4,9 @@ import { mkdtempSync, rmSync, writeFileSync, mkdirSync, existsSync, readFileSync
 import { join } from "node:path";
 
 describe("Archify Architecture Delivery & Delta", () => {
-  const projectDir = mkdtempSync(join(process.cwd(), ".scratch", "test-delivery-"));
+  const scratchDir = join(process.cwd(), ".scratch");
+  mkdirSync(scratchDir, { recursive: true });
+  const projectDir = mkdtempSync(join(scratchDir, "test-delivery-"));
   const runsDir = join(projectDir, ".scratch", "runs", "test-story");
   mkdirSync(runsDir, { recursive: true });
 
@@ -43,7 +45,7 @@ describe("Archify Architecture Delivery & Delta", () => {
     const baseSpec = {
       schema_version: 1,
       diagram_type: "architecture",
-      meta: { title: "Base Arch", quality_profile: "standard" },
+      meta: { title: "Base Arch", output: "base.html", quality_profile: "standard" },
       components: [
         { id: "comp_a", type: "backend", label: "A", pos: [100, 100], size: [140, 50] },
       ],
@@ -52,7 +54,7 @@ describe("Archify Architecture Delivery & Delta", () => {
     const headSpec = {
       schema_version: 1,
       diagram_type: "architecture",
-      meta: { title: "Head Arch", quality_profile: "standard" },
+      meta: { title: "Head Arch", output: "head.html", quality_profile: "standard" },
       components: [
         { id: "comp_a", type: "backend", label: "A", pos: [100, 100], size: [140, 50] },
         { id: "comp_b", type: "backend", label: "B", pos: [300, 100], size: [140, 50] },
