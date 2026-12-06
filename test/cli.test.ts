@@ -57,4 +57,37 @@ describe("CLI Surface & Guardrails", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it("check-crap prints static mode notice without --lcov and enforces lcov coverage when --lcov is passed", () => {
+    const dir = mkdtempSync(join(tmpdir(), "bob-cli-crap-"));
+    try {
+      mkdirSync(join(dir, "src"), { recursive: true });
+      const target = join(dir, "src", "logic.ts");
+      writeFileSync(
+        target,
+        [
+          "export function evaluate(x: number): number {",
+          "  if (x > 10) return 1;",
+          "  if (x < 0) return -1;",
+          "  return 0;",
+          "}",
+          "",
+        ].join("\n")
+      );
+
+      // Static mode: CC=3 <= 8 -> PASS + explicit static mode banner
+      const staticRes = runCli(["check-crap", target]);
+      expect(staticRes.status).toBe(0);
+      expect(staticRes.stdout).toContain("static complexity-only mode");
+
+      // Coverage mode with empty lcov (unloaded file => 0% coverage => CRAP=12 > 8 -> FAIL)
+      const lcovPath = join(dir, "lcov.info");
+      writeFileSync(lcovPath, "");
+      const covRes = runCli(["check-crap", target, "--lcov", lcovPath], dir);
+      expect(covRes.status).toBe(1);
+      expect(covRes.stderr).toContain("CRAP=12");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

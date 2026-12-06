@@ -1,74 +1,143 @@
-import { describe, it, expect } from "bun:test";
-import { calculateCrapScore, analyzeFileCrap } from "../src/tools/crap";
-import { writeFileSync, unlinkSync } from "node:fs";
+import { describe, it, expect, beforeEach, afterEach } from "bun:test";
+import { calculateCrapScore, analyzeFileCrap, parseLcov } from "../src/tools/crap";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 
-describe("CRAP Calculator", () => {
-  it("computes CRAP score correctly according to the mathematical formula", () => {
-    // CRAP = CC^2 * (1 - cov)^3 + CC
-    
-    // Case 1: 100% coverage (cov = 1) -> CRAP = CC
+describe("CRAP Calculator & AST Complexity", () => {
+  let tempDir: string;
+
+  beforeEach(() => {
+    tempDir = mkdtempSync(join(tmpdir(), "bob-test-crap-"));
+  });
+
+  afterEach(() => {
+    rmSync(tempDir, { recursive: true, force: true });
+  });
+
+  it("computes CRAP score according to mathematical formula", () => {
     expect(calculateCrapScore(6, 1.0)).toBe(6);
     expect(calculateCrapScore(8, 1.0)).toBe(8);
-
-    // Case 2: 0% coverage (cov = 0) -> CRAP = CC^2 + CC
-    expect(calculateCrapScore(2, 0.0)).toBe(6); // 2^2 + 2 = 6
-    expect(calculateCrapScore(3, 0.0)).toBe(12); // 3^2 + 3 = 12
-
-    // Case 3: Partial coverage
-    // CC = 6, cov = 0.5 -> 36 * (0.5)^3 + 6 = 36 * 0.125 + 6 = 4.5 + 6 = 10.5
+    expect(calculateCrapScore(2, 0.0)).toBe(6);
+    expect(calculateCrapScore(3, 0.0)).toBe(12);
     expect(calculateCrapScore(6, 0.5)).toBeCloseTo(10.5, 2);
   });
 
-  it("analyzes TypeScript source file and detects high CRAP functions", () => {
+  it("counts else-if and ?? once and ignores TypeScript ?: and ?. syntax", () => {
     const code = `
-export function simple(a: number): number {
-  return a + 1;
+export interface Opts {
+  label?: string;
 }
 
-export function complex(a: number, b: number, c: boolean): number {
-  if (a > 0 && b > 0) {
-    if (c) {
-      return a + b;
-    } else {
-      for (let i = 0; i < 5; i++) {
-        if (i === 2) return i;
-      }
-    }
-  } else if (a === 0 || b === 0) {
-    return 0;
+export function normalizeInput(val?: string | null, opts?: Opts): string {
+  const trimmed = opts?.label?.trim() ?? val ?? "fallback";
+  if (trimmed === "a") {
+    return "alpha";
+  } else if (trimmed === "b") {
+    return "beta";
   }
-  return -1;
+  return trimmed;
 }
 `;
-    const tempFile = join(tmpdir(), "crap-test-code.ts");
-    writeFileSync(tempFile, code);
+    const file = join(tempDir, "syntax.ts");
+    writeFileSync(file, code);
 
-    try {
-      // Mock coverage: 100% for simple, 30% for complex
-      const coverageMap: Record<string, number> = {
-        simple: 1.0,
-        complex: 0.3,
-      };
+    const report = analyzeFileCrap(file);
+    const fn = report.functions.find((f) => f.functionName === "normalizeInput")!;
+    expect(fn).toBeDefined();
+    // Base 1 + two ?? (+2) + if (+1) + else if (+1) = 5 (0 from ?: or ?.)
+    expect(fn.cyclomaticComplexity).toBe(5);
+  });
 
-      const report = analyzeFileCrap(tempFile, coverageMap, 8);
-      
-      expect(report.functions.length).toBe(2);
+  it("extracts class methods, object methods, and scores nested closures separately", () => {
+    const code = `
+export class OrderProcessor {
+  process(items: number[]): number[] {
+    if (items.length === 0) return [];
+    return items.map((n) => {
+      if (n > 10 && n < 100) return n * 2;
+      return n;
+    });
+  }
+}
 
-      const simpleFn = report.functions.find(f => f.functionName === "simple")!;
-      expect(simpleFn.cyclomaticComplexity).toBe(1);
-      expect(simpleFn.crap).toBe(1);
+export const handlers = {
+  check(flag: boolean) {
+    return flag ? 1 : 0;
+  },
+};
+`;
+    const file = join(tempDir, "methods.ts");
+    writeFileSync(file, code);
 
-      const complexFn = report.functions.find(f => f.functionName === "complex")!;
-      expect(complexFn.cyclomaticComplexity).toBeGreaterThanOrEqual(6);
-      expect(complexFn.crap).toBeGreaterThan(8);
+    const report = analyzeFileCrap(file);
+    expect(report.functions.length).toBe(3);
 
-      expect(report.passed).toBe(false);
-      expect(report.violations.length).toBe(1);
-      expect(report.violations[0].functionName).toBe("complex");
-    } finally {
-      unlinkSync(tempFile);
-    }
+    const processMethod = report.functions.find((f) => f.functionName === "process")!;
+    // Base 1 + single if (nested .map callback not counted in outer!) = 2
+    expect(processMethod.cyclomaticComplexity).toBe(2);
+
+    const checkMethod = report.functions.find((f) => f.functionName === "check")!;
+    expect(checkMethod.cyclomaticComplexity).toBe(2);
+
+    const anonCallback = report.functions.find((f) => f.functionName !== "process" && f.functionName !== "check")!;
+    // Base 1 + if (+1) + && (+1) = 3
+    expect(anonCallback.cyclomaticComplexity).toBe(3);
+  });
+
+  it("ingests lcov.info line coverage and assigns 0% coverage to files absent from lcov", () => {
+    const hitFile = join(tempDir, "covered.ts");
+    const unhitFile = join(tempDir, "unloaded.ts");
+
+    writeFileSync(
+      hitFile,
+      [
+        "export function branchy(x: number): number {",
+        "  if (x > 10) {",
+        "    return 10;",
+        "  }",
+        "  if (x < 0) {",
+        "    return 0;",
+        "  }",
+        "  return x;",
+        "}",
+        "",
+      ].join("\n")
+    );
+
+    writeFileSync(
+      unhitFile,
+      [
+        "export function neverImported(x: number): number {",
+        "  if (x > 1) return 1;",
+        "  if (x < -1) return -1;",
+        "  return 0;",
+        "}",
+        "",
+      ].join("\n")
+    );
+
+    const lcovText = [
+      `SF:${hitFile}`,
+      "DA:1,1",
+      "DA:2,1",
+      "DA:3,0",
+      "DA:5,1",
+      "DA:6,0",
+      "DA:8,1",
+      "end_of_record",
+      "",
+    ].join("\n");
+
+    const lcovData = parseLcov(lcovText, tempDir);
+    const hitReport = analyzeFileCrap(hitFile, undefined, 8, { lcovData, rootDir: tempDir });
+    expect(hitReport.mode).toBe("coverage");
+    expect(hitReport.functions[0].coverage).toBeCloseTo(4 / 6, 2);
+
+    // Unloaded file absent from lcov -> 0% coverage -> CC=3 => CRAP = 3^2 * 1 + 3 = 12 (FAIL)
+    const unhitReport = analyzeFileCrap(unhitFile, undefined, 8, { lcovData, rootDir: tempDir });
+    expect(unhitReport.functions[0].coverage).toBe(0);
+    expect(unhitReport.functions[0].crap).toBe(12);
+    expect(unhitReport.passed).toBe(false);
   });
 });

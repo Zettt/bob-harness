@@ -1,10 +1,10 @@
 #!/usr/bin/env bun
 import { checkArchitecture, exportToArchifySpec, renderArchifyHtml } from "./tools/arch";
-import { analyzeFileCrap } from "./tools/crap";
+import { analyzeFileCrap, parseLcov, type LcovCoverageData } from "./tools/crap";
 import { evaluateFileMutation } from "./tools/mutation";
 import { execSync } from "node:child_process";
 import { join } from "node:path";
-import { existsSync, statSync, readdirSync } from "node:fs";
+import { existsSync, statSync, readdirSync, readFileSync } from "node:fs";
 
 const HELP_TEXT = `Bob Harness Deterministic Verification CLI
 
@@ -103,9 +103,35 @@ function handleCheckArch(args: string[]): number {
   return 1;
 }
 
+function resolveCliLcovData(args: string[]): LcovCoverageData | undefined {
+  let lcovPath = getFlagValue(args, "--lcov");
+  if (!lcovPath && args.includes("--coverage")) {
+    const testCmd =
+      getFlagValue(args, "--test-cmd") ??
+      "bun test --coverage --coverage-reporter=lcov --coverage-dir=.scratch/coverage";
+    execSync(testCmd, { stdio: "inherit" });
+    lcovPath = ".scratch/coverage/lcov.info";
+  }
+  if (!lcovPath) return undefined;
+  if (!existsSync(lcovPath)) {
+    throw new Error(`LCOV file not found: ${lcovPath}`);
+  }
+  return parseLcov(readFileSync(lcovPath, "utf-8"), process.cwd());
+}
+
+function printCrapViolations(file: string, maxFoundCrap: number, violations: ReturnType<typeof analyzeFileCrap>["violations"]): void {
+  console.error(`\nCRAP VIOLATION in ${file} (Max CRAP: ${maxFoundCrap}):`);
+  for (const fn of violations) {
+    const covPct = Math.round(fn.coverage * 1000) / 10;
+    console.error(`  - ${fn.functionName} (line ${fn.line}): CC=${fn.cyclomaticComplexity}, Cov=${covPct}%, CRAP=${fn.crap}`);
+  }
+}
+
 function handleCheckCrap(args: string[]): number {
   const positional = args[1] && !args[1].startsWith("--") ? args[1] : undefined;
   const targetPath = getFlagValue(args, "--file") ?? positional ?? "src/";
+  const thresholdRaw = getFlagValue(args, "--threshold");
+  const threshold = thresholdRaw ? parseFloat(thresholdRaw) : 8;
   const files = scanTsFiles(targetPath);
 
   if (files.length === 0) {
@@ -113,23 +139,27 @@ function handleCheckCrap(args: string[]): number {
     return 1;
   }
 
+  const lcovData = resolveCliLcovData(args);
+  if (!lcovData) {
+    console.log(
+      "Note: Running in static complexity-only mode (pass --lcov <lcov.info> or --coverage for coverage-weighted CRAP scores)."
+    );
+  }
+
   let totalViolations = 0;
   for (const file of files) {
-    const report = analyzeFileCrap(file);
+    const report = analyzeFileCrap(file, undefined, threshold, { lcovData, rootDir: process.cwd() });
     if (report.passed) continue;
     totalViolations += report.violations.length;
-    console.error(`\nCRAP VIOLATION in ${file} (Max CRAP: ${report.maxFoundCrap}):`);
-    for (const fn of report.violations) {
-      console.error(`  - ${fn.functionName} (line ${fn.line}): CC=${fn.cyclomaticComplexity}, Cov=${fn.coverage * 100}%, CRAP=${fn.crap}`);
-    }
+    printCrapViolations(file, report.maxFoundCrap, report.violations);
   }
 
   if (totalViolations === 0) {
-    console.log(`PASS: All analyzed functions in ${files.length} file(s) satisfy CRAP <= 8.`);
+    console.log(`PASS: All analyzed functions in ${files.length} file(s) satisfy CRAP <= ${threshold}.`);
     return 0;
   }
 
-  console.error(`\nFAIL: ${totalViolations} function(s) exceed CRAP threshold 8.`);
+  console.error(`\nFAIL: ${totalViolations} function(s) exceed CRAP threshold ${threshold}.`);
   return 1;
 }
 

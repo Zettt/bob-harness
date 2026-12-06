@@ -29,6 +29,7 @@ export interface CrapFunctionReport {
   file: string;
   functionName: string;
   line: number;
+  endLine?: number;
   cyclomaticComplexity: number;
   coverage: number;
   crap: number;
@@ -36,6 +37,7 @@ export interface CrapFunctionReport {
 
 export interface CrapReport {
   passed: boolean;
+  mode?: "coverage" | "static";
   maxAllowedCrap: number;
   maxFoundCrap: number;
   functions: CrapFunctionReport[];
