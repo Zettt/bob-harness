@@ -64,4 +64,13 @@ describe("GitManager (Git Commit Milestones)", () => {
     git.rollbackStage();
     expect(git.getLatestCommitHash()).toBe(stableHash);
   });
+
+  it("lists modified files relative to base branch", () => {
+    const git = new GitManager(testRepoDir);
+    git.createRunBranch("story-02");
+    writeFileSync(join(testRepoDir, "added.ts"), "export const x = 1;\n");
+    git.commitStageMilestone("coder", "add file");
+
+    expect(git.getDiffFiles("main")).toEqual(["added.ts"]);
+  });
 });

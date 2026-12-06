@@ -8,7 +8,7 @@ import {
 import { analyzeFileCrap, parseLcov, type LcovCoverageData } from "./tools/crap";
 import { evaluateFileMutation } from "./tools/mutation";
 import { execSync } from "node:child_process";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { existsSync, statSync, readdirSync, readFileSync, mkdirSync, writeFileSync } from "node:fs";
 
 const HELP_TEXT = `Bob Harness Deterministic Verification CLI
@@ -20,24 +20,32 @@ Commands:
   check-mutation --file <path> [--diff]     Execute AST mutation testing and verify 100% kill rate
 `;
 
+const IGNORED_CLI_DIRS = new Set(["node_modules", ".git", "dist", ".scratch"]);
+
 function isSourceCodeFile(entry: string): boolean {
-  return /\.(ts|tsx|js|jsx)$/.test(entry) && !entry.includes(".test.") && !entry.includes(".spec.") && !entry.endsWith(".d.ts");
+  if (!/\.(ts|tsx|js|jsx)$/.test(entry)) return false;
+  return !entry.includes(".test.") && !entry.includes(".spec.") && !entry.endsWith(".d.ts");
 }
 
-function scanTsFiles(target: string): string[] {
-  if (!existsSync(target)) return [];
-  if (!statSync(target).isDirectory()) return [target];
-
-  const results: string[] = [];
-  for (const entry of readdirSync(target)) {
-    if (entry === "node_modules" || entry === ".git" || entry === "dist" || entry === ".scratch") continue;
-    const full = join(target, entry);
-    if (statSync(full).isDirectory()) {
-      results.push(...scanTsFiles(full));
-    } else if (isSourceCodeFile(entry)) {
-      results.push(full);
-    }
+function collectDirSourceFiles(dir: string, acc: string[]): void {
+  for (const entry of readdirSync(dir)) {
+    if (IGNORED_CLI_DIRS.has(entry)) continue;
+    scanTsFilesInto(join(dir, entry), acc);
   }
+}
+
+function scanTsFilesInto(target: string, acc: string[]): void {
+  if (!existsSync(target)) return;
+  if (statSync(target).isDirectory()) {
+    collectDirSourceFiles(target, acc);
+  } else if (isSourceCodeFile(basename(target))) {
+    acc.push(target);
+  }
+}
+
+export function scanTsFiles(target: string): string[] {
+  const results: string[] = [];
+  scanTsFilesInto(target, results);
   return results;
 }
 
@@ -46,12 +54,16 @@ function getFlagValue(args: string[], flag: string): string | undefined {
   return idx !== -1 ? args[idx + 1] : undefined;
 }
 
-function openFileInBrowser(htmlPath: string): void {
+function getFirstPositional(args: string[]): string | undefined {
+  return args[1] && !args[1].startsWith("--") ? args[1] : undefined;
+}
+
+export function openFileInBrowser(htmlPath: string, runner: (cmd: string) => void = (c) => execSync(c)): void {
   try {
-    execSync(`open "${htmlPath}"`);
+    runner(`open "${htmlPath}"`);
   } catch {
     try {
-      execSync(`xdg-open "${htmlPath}"`);
+      runner(`xdg-open "${htmlPath}"`);
     } catch {
       console.log(`Open in browser: file://${htmlPath}`);
     }
@@ -89,31 +101,35 @@ function handleView(args: string[]): number {
   return 0;
 }
 
+function resolveOptionalOutputFlag(args: string[], flag: string, fallback: string): string {
+  const raw = getFlagValue(args, flag);
+  return raw && !raw.startsWith("--") ? raw : fallback;
+}
+
 function exportCheckArchArtifacts(args: string[], report: ReturnType<typeof checkArchitecture>): void {
-  let printedArchifyNote = false;
-  if (args.includes("--html")) {
-    const outHtml = getFlagValue(args, "--html") ?? "architecture.html";
+  const wantsHtml = args.includes("--html");
+  const wantsArchify = args.includes("--archify");
+  if (!wantsHtml && !wantsArchify) return;
+
+  if (wantsHtml) {
+    const outHtml = resolveOptionalOutputFlag(args, "--html", "architecture.html");
     renderStandaloneArchitectureHtml(report, outHtml, { title: "Clean Architecture Verification" });
     console.log(`Exported standalone HTML diagram to: ${outHtml}`);
-    console.log(detectArchifyInstallation().message);
-    printedArchifyNote = true;
   }
-  if (args.includes("--archify")) {
-    const rawOut = getFlagValue(args, "--archify");
-    const outJson = rawOut && !rawOut.startsWith("--") ? rawOut : "architecture.json";
+  if (wantsArchify) {
+    const outJson = resolveOptionalOutputFlag(args, "--archify", "architecture.json");
     const spec = exportToArchifySpec(report, { title: "Clean Architecture Verification", includeSources: true });
     mkdirSync(dirname(outJson), { recursive: true });
     writeFileSync(outJson, JSON.stringify(spec, null, 2), "utf-8");
     console.log(`Exported Archify IR specification to: ${outJson}`);
-    if (!printedArchifyNote) console.log(detectArchifyInstallation().message);
   }
+  console.log(detectArchifyInstallation().message);
 }
 
 function handleCheckArch(args: string[]): number {
   console.log("Running Clean Architecture Boundary Checker...");
-  const positional = args[1] && !args[1].startsWith("--") ? args[1] : process.cwd();
-  const rulesPath = getFlagValue(args, "--rules");
-  const report = checkArchitecture(positional, { rulesPath });
+  const positional = getFirstPositional(args) ?? process.cwd();
+  const report = checkArchitecture(positional, { rulesPath: getFlagValue(args, "--rules") });
 
   if (report.zeroModulesScanned) {
     console.error(`FAIL: Zero source modules found in ${positional}.`);
@@ -134,19 +150,18 @@ function handleCheckArch(args: string[]): number {
   return 1;
 }
 
+function runCoverageCollection(args: string[]): string {
+  const testCmd =
+    getFlagValue(args, "--test-cmd") ??
+    "bun test --coverage --coverage-reporter=lcov --coverage-dir=.scratch/coverage";
+  execSync(testCmd, { stdio: "inherit" });
+  return ".scratch/coverage/lcov.info";
+}
+
 function resolveCliLcovData(args: string[]): LcovCoverageData | undefined {
-  let lcovPath = getFlagValue(args, "--lcov");
-  if (!lcovPath && args.includes("--coverage")) {
-    const testCmd =
-      getFlagValue(args, "--test-cmd") ??
-      "bun test --coverage --coverage-reporter=lcov --coverage-dir=.scratch/coverage";
-    execSync(testCmd, { stdio: "inherit" });
-    lcovPath = ".scratch/coverage/lcov.info";
-  }
+  const lcovPath = getFlagValue(args, "--lcov") ?? (args.includes("--coverage") ? runCoverageCollection(args) : undefined);
   if (!lcovPath) return undefined;
-  if (!existsSync(lcovPath)) {
-    throw new Error(`LCOV file not found: ${lcovPath}`);
-  }
+  if (!existsSync(lcovPath)) throw new Error(`LCOV file not found: ${lcovPath}`);
   return parseLcov(readFileSync(lcovPath, "utf-8"), process.cwd());
 }
 
@@ -158,11 +173,20 @@ function printCrapViolations(file: string, maxFoundCrap: number, violations: Ret
   }
 }
 
+function auditFilesForCrap(files: string[], threshold: number, lcovData?: LcovCoverageData): number {
+  let totalViolations = 0;
+  for (const file of files) {
+    const report = analyzeFileCrap(file, undefined, threshold, { lcovData, rootDir: process.cwd() });
+    if (report.passed) continue;
+    totalViolations += report.violations.length;
+    printCrapViolations(file, report.maxFoundCrap, report.violations);
+  }
+  return totalViolations;
+}
+
 function handleCheckCrap(args: string[]): number {
-  const positional = args[1] && !args[1].startsWith("--") ? args[1] : undefined;
-  const targetPath = getFlagValue(args, "--file") ?? positional ?? "src/";
-  const thresholdRaw = getFlagValue(args, "--threshold");
-  const threshold = thresholdRaw ? parseFloat(thresholdRaw) : 8;
+  const targetPath = getFlagValue(args, "--file") ?? getFirstPositional(args) ?? "src/";
+  const threshold = parseFloat(getFlagValue(args, "--threshold") ?? "8");
   const files = scanTsFiles(targetPath);
 
   if (files.length === 0) {
@@ -177,14 +201,7 @@ function handleCheckCrap(args: string[]): number {
     );
   }
 
-  let totalViolations = 0;
-  for (const file of files) {
-    const report = analyzeFileCrap(file, undefined, threshold, { lcovData, rootDir: process.cwd() });
-    if (report.passed) continue;
-    totalViolations += report.violations.length;
-    printCrapViolations(file, report.maxFoundCrap, report.violations);
-  }
-
+  const totalViolations = auditFilesForCrap(files, threshold, lcovData);
   if (totalViolations === 0) {
     console.log(`PASS: All analyzed functions in ${files.length} file(s) satisfy CRAP <= ${threshold}.`);
     return 0;
@@ -216,9 +233,14 @@ function printMutationFailures(report: ReturnType<typeof evaluateFileMutation>):
   }
 }
 
+function formatMutationPassBanner(totalMutants: number): string {
+  return totalMutants === 0
+    ? "PASS: 0/0 mutants in scope (no modified lines or mutable operators)."
+    : "PASS: 100% mutant kill rate achieved.";
+}
+
 function handleCheckMutation(args: string[]): number {
-  const positional = args[1] && !args[1].startsWith("--") ? args[1] : undefined;
-  const filePath = getFlagValue(args, "--file") ?? positional;
+  const filePath = getFlagValue(args, "--file") ?? getFirstPositional(args);
   if (!filePath) {
     console.error(
       "Usage: bob-harness check-mutation --file <path> [--test-cmd <cmd>] [--diff] [--base <ref>] [--range <start> <end>] [--lcov <path>]"
@@ -226,9 +248,8 @@ function handleCheckMutation(args: string[]): number {
     return 1;
   }
 
-  const useGitDiff = args.includes("--diff") || args.includes("--git-diff");
   const report = evaluateFileMutation(filePath, {
-    useGitDiff,
+    useGitDiff: args.includes("--diff") || args.includes("--git-diff"),
     baseRef: getFlagValue(args, "--base"),
     testCommand: getFlagValue(args, "--test-cmd"),
     lineRange: parseLineRange(args),
@@ -240,11 +261,7 @@ function handleCheckMutation(args: string[]): number {
   console.log(`Score: ${report.mutationScore}% (${report.killedMutants}/${report.totalMutants} killed)`);
 
   if (report.passed) {
-    console.log(
-      report.totalMutants === 0
-        ? "PASS: 0/0 mutants in scope (no modified lines or mutable operators)."
-        : "PASS: 100% mutant kill rate achieved."
-    );
+    console.log(formatMutationPassBanner(report.totalMutants));
     return 0;
   }
 
@@ -252,21 +269,25 @@ function handleCheckMutation(args: string[]): number {
   return 1;
 }
 
+const CLI_HANDLERS: Record<string, (cliArgs: string[]) => number> = {
+  view: handleView,
+  "check-arch": handleCheckArch,
+  "check-crap": handleCheckCrap,
+  "check-mutation": handleCheckMutation,
+};
+
+function isHelpCommand(command: string | undefined): boolean {
+  return !command || command === "help" || command === "--help" || command === "-h";
+}
+
 export function dispatchCli(args: string[]): number {
   const command = args[0];
-  if (!command || command === "help" || command === "--help" || command === "-h") {
+  if (isHelpCommand(command)) {
     console.log(HELP_TEXT);
     return 0;
   }
 
-  const handlers: Record<string, (cliArgs: string[]) => number> = {
-    view: handleView,
-    "check-arch": handleCheckArch,
-    "check-crap": handleCheckCrap,
-    "check-mutation": handleCheckMutation,
-  };
-
-  const handler = handlers[command];
+  const handler = CLI_HANDLERS[command];
   if (!handler) {
     console.error(`Unknown command: ${command}\n\n${HELP_TEXT}`);
     return 1;

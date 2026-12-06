@@ -1,7 +1,6 @@
-import { readdirSync, readFileSync, statSync, existsSync, writeFileSync, mkdirSync } from "node:fs";
+import { readdirSync, readFileSync, statSync, existsSync } from "node:fs";
 import { join, relative, dirname, resolve, basename } from "node:path";
-import { spawnSync, execSync } from "node:child_process";
-import { homedir } from "node:os";
+import { execSync } from "node:child_process";
 import ts from "typescript";
 import type {
   ArchitectureLayer,
@@ -213,21 +212,19 @@ function isAnalyzableSourceFile(entry: string): boolean {
   return /\.(ts|tsx|js|jsx)$/.test(entry) && !entry.includes(".test.") && !entry.includes(".spec.") && !entry.endsWith(".d.ts");
 }
 
-function scanFiles(dir: string, fileList: string[] = []): string[] {
-  if (!existsSync(dir)) return fileList;
-  if (!statSync(dir).isDirectory()) {
-    if (isAnalyzableSourceFile(basename(dir))) fileList.push(dir);
-    return fileList;
-  }
-
+function scanDirectoryEntries(dir: string, fileList: string[]): void {
   for (const entry of readdirSync(dir)) {
     if (IGNORED_SCAN_DIRS.has(entry)) continue;
-    const fullPath = join(dir, entry);
-    if (statSync(fullPath).isDirectory()) {
-      scanFiles(fullPath, fileList);
-    } else if (isAnalyzableSourceFile(entry)) {
-      fileList.push(fullPath);
-    }
+    scanFiles(join(dir, entry), fileList);
+  }
+}
+
+function scanFiles(dir: string, fileList: string[] = []): string[] {
+  if (!existsSync(dir)) return fileList;
+  if (statSync(dir).isDirectory()) {
+    scanDirectoryEntries(dir, fileList);
+  } else if (isAnalyzableSourceFile(basename(dir))) {
+    fileList.push(dir);
   }
   return fileList;
 }
@@ -387,6 +384,10 @@ function createArchifyComponent(
   return comp;
 }
 
+function horizontalFromSide(goesRight: boolean): "left" | "right" {
+  return goesRight ? "right" : "left";
+}
+
 function assignConnectionSides(conn: ArchifyConnection, source?: ArchifyComponent, target?: ArchifyComponent): void {
   if (!source || !target) return;
   if (source.pos[0] === target.pos[0]) {
@@ -396,7 +397,7 @@ function assignConnectionSides(conn: ArchifyConnection, source?: ArchifyComponen
   }
   const goesRight = source.pos[0] < target.pos[0];
   conn.toSide = goesRight ? "left" : "right";
-  conn.fromSide = source.pos[1] > target.pos[1] ? "top" : goesRight ? "right" : "left";
+  conn.fromSide = source.pos[1] > target.pos[1] ? "top" : horizontalFromSide(goesRight);
 }
 
 function resolveGitRevision(): string {
@@ -419,12 +420,55 @@ function ensureTargetComponent(edgeTo: string, targetId: string, components: Arc
   });
 }
 
+function buildArchifyConnection(
+  edge: ArchitectureEdge,
+  index: number,
+  componentIdMap: Map<string, string>,
+  components: ArchifyComponent[]
+): ArchifyConnection {
+  const sourceId = componentIdMap.get(edge.from) ?? sanitizeArchifyId(edge.from);
+  const targetId = componentIdMap.get(edge.to) ?? sanitizeArchifyId(edge.to);
+  ensureTargetComponent(edge.to, targetId, components);
+  const conn: ArchifyConnection = { id: `conn_${sourceId}_to_${targetId}_${index}`, from: sourceId, to: targetId };
+  assignConnectionSides(
+    conn,
+    components.find((c) => c.id === sourceId),
+    components.find((c) => c.id === targetId)
+  );
+  if (edge.isViolation) {
+    conn.label = `VIOLATION: ${edge.ruleViolated ?? "Boundary violation"}`;
+    conn.variant = "dashed";
+  }
+  return conn;
+}
+
+function buildArchifyCards(report: ArchitectureReport): ArchifyArchitectureSpec["cards"] {
+  const statusLine = report.passed
+    ? "PASS: Zero architectural violations detected"
+    : `FAIL: ${report.violations.length} boundary violation(s) detected`;
+  return [
+    {
+      dot: "cyan",
+      title: "Clean Architecture Rules",
+      items: [
+        "Inward Dependency Rule: Inner business layers must never import outer infrastructure or adapters.",
+        "Domain (Entities) -> Use Cases -> Adapters -> Infrastructure",
+      ],
+    },
+    {
+      dot: report.passed ? "emerald" : "rose",
+      title: "Verification Status",
+      items: [statusLine, `Scanned modules: ${report.graph.nodes.length}`],
+    },
+  ];
+}
+
 export function exportToArchifySpec(
   report: ArchitectureReport,
-  titleOrOptions: string | ExportArchifyOptions = "Uncle Bob Architecture Viewer"
+  titleOrOptions: string | ExportArchifyOptions = "Architecture Viewer"
 ): ArchifyArchitectureSpec {
   const options = typeof titleOrOptions === "string" ? { title: titleOrOptions } : titleOrOptions;
-  const title = options.title ?? "Uncle Bob Architecture Viewer";
+  const title = options.title ?? "Architecture Viewer";
   const includeSources = options.includeSources ?? false;
   const layerCounts: Record<string, number> = {};
   const components: ArchifyComponent[] = [];
@@ -438,26 +482,16 @@ export function exportToArchifySpec(
     components.push(comp);
   }
 
-  const connections: ArchifyConnection[] = report.graph.edges.map((edge, index) => {
-    const sourceId = componentIdMap.get(edge.from) ?? sanitizeArchifyId(edge.from);
-    const targetId = componentIdMap.get(edge.to) ?? sanitizeArchifyId(edge.to);
-    ensureTargetComponent(edge.to, targetId, components);
-    const conn: ArchifyConnection = { id: `conn_${sourceId}_to_${targetId}_${index}`, from: sourceId, to: targetId };
-    assignConnectionSides(
-      conn,
-      components.find((c) => c.id === sourceId),
-      components.find((c) => c.id === targetId)
-    );
-    if (edge.isViolation) {
-      conn.label = edge.ruleViolated ? `VIOLATION: ${edge.ruleViolated}` : "VIOLATION";
-      conn.variant = "dashed";
-    }
-    return conn;
-  });
+  const connections = report.graph.edges.map((edge, idx) =>
+    buildArchifyConnection(edge, idx, componentIdMap, components)
+  );
+  const subtitle = report.passed
+    ? "Clean Architecture: 0 Violations"
+    : `${report.violations.length} Boundary Violation(s) Detected`;
 
   const meta: ArchifyArchitectureSpec["meta"] = {
     title,
-    subtitle: report.passed ? "Clean Architecture: 0 Violations" : `${report.violations.length} Boundary Violation(s) Detected`,
+    subtitle,
     output: "architecture.html",
     animation: "trace",
     quality_profile: "standard",
@@ -481,89 +515,6 @@ export function exportToArchifySpec(
     meta,
     components,
     connections,
-    cards: [
-      {
-        dot: "cyan",
-        title: "Clean Architecture Rules",
-        items: [
-          "Inward Dependency Rule: Inner business layers must never import outer infrastructure or adapters.",
-          "Domain (Entities) -> Use Cases -> Adapters -> Infrastructure",
-        ],
-      },
-      {
-        dot: report.passed ? "emerald" : "rose",
-        title: "Verification Status",
-        items: [
-          report.passed ? "PASS: Zero architectural violations detected" : `FAIL: ${report.violations.length} boundary violation(s) detected`,
-          `Scanned modules: ${report.graph.nodes.length}`,
-        ],
-      },
-    ],
+    cards: buildArchifyCards(report),
   };
-}
-
-export function findArchifyCli(): string {
-  if (process.env.ARCHIFY_PATH && existsSync(process.env.ARCHIFY_PATH)) {
-    return process.env.ARCHIFY_PATH;
-  }
-  const home = homedir();
-  const homeCandidates = [
-    join(home, ".agents", "skills", "archify", "bin", "archify.mjs"),
-    join(home, ".skills-manager", "skills", "archify", "bin", "archify.mjs"),
-    join(home, ".gemini", "config", "skills", "archify", "bin", "archify.mjs"),
-  ];
-  for (const candidate of homeCandidates) {
-    if (existsSync(candidate)) return candidate;
-  }
-
-  const localPath = join(process.cwd(), "node_modules", "@tt-a1i", "archify", "bin", "archify.mjs");
-  if (existsSync(localPath)) return localPath;
-
-  return "archify";
-}
-
-export function renderArchifyHtml(
-  specOrJsonPath: ArchifyArchitectureSpec | string,
-  htmlPath: string
-): { success: boolean; error?: string } {
-  const cli = findArchifyCli();
-  let jsonPath: string;
-
-  if (typeof specOrJsonPath === "string") {
-    jsonPath = specOrJsonPath;
-  } else {
-    jsonPath = htmlPath.replace(/\.html$/, ".architecture.json");
-    mkdirSync(dirname(jsonPath), { recursive: true });
-    writeFileSync(jsonPath, JSON.stringify(specOrJsonPath, null, 2));
-  }
-
-  mkdirSync(dirname(htmlPath), { recursive: true });
-  const proc = spawnSync("node", [cli, "deliver", "architecture", jsonPath, htmlPath, "--quality", "standard"], {
-    encoding: "utf-8",
-  });
-
-  if (proc.status === 0 && existsSync(htmlPath)) {
-    return { success: true };
-  }
-  return { success: false, error: proc.stderr || proc.stdout || "Failed to render Archify HTML" };
-}
-
-export function compareArchifyHtml(
-  baseJsonPath: string,
-  headJsonPath: string,
-  htmlPath: string
-): { success: boolean; error?: string } {
-  const cli = findArchifyCli();
-  mkdirSync(dirname(htmlPath), { recursive: true });
-
-  const proc = spawnSync(
-    "node",
-    [cli, "compare", "architecture", baseJsonPath, headJsonPath, htmlPath, "--quality", "standard", "--json"],
-    { encoding: "utf-8" }
-  );
-
-  if (proc.status === 0 && existsSync(htmlPath)) {
-    return { success: true };
-  }
-  return { success: false, error: proc.stderr || proc.stdout || "Failed to compare Archify architectures" };
 }

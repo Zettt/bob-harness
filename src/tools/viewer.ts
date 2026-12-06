@@ -64,34 +64,24 @@ function defaultArchifyOnPath(): boolean {
   }
 }
 
+function formatDetectedMessage(location: string): ArchifyDetectionResult {
+  return {
+    installed: true,
+    location,
+    message: `Note: Archify detected (${location}). Archify is an optional dependency; pass --archify to export Archify IR for enhanced or delta diagrams.`,
+  };
+}
+
 export function detectArchifyInstallation(options: ArchifyProbeOptions = {}): ArchifyDetectionResult {
   const envCandidate = options.envPath ?? process.env.ARCHIFY_PATH;
-  if (safeExists(envCandidate)) {
-    return {
-      installed: true,
-      location: envCandidate,
-      message: `Note: Archify detected (${envCandidate}). Archify is an optional dependency; pass --archify to export Archify IR for enhanced or delta diagrams.`,
-    };
-  }
+  if (safeExists(envCandidate)) return formatDetectedMessage(envCandidate!);
 
   const candidates = options.candidatePaths ?? defaultArchifyCandidates();
   const foundPath = candidates.find((candidate) => safeExists(candidate));
-  if (foundPath) {
-    return {
-      installed: true,
-      location: foundPath,
-      message: `Note: Archify detected (${foundPath}). Archify is an optional dependency; pass --archify to export Archify IR for enhanced or delta diagrams.`,
-    };
-  }
+  if (foundPath) return formatDetectedMessage(foundPath);
 
-  const onPath = (options.checkPathCmd ?? defaultArchifyOnPath)();
-  if (onPath) {
-    return {
-      installed: true,
-      location: "archify",
-      message: "Note: Archify CLI detected on PATH. Archify is an optional dependency; pass --archify to export Archify IR for enhanced or delta diagrams.",
-    };
-  }
+  const checkPath = options.checkPathCmd ?? defaultArchifyOnPath;
+  if (checkPath()) return formatDetectedMessage("archify");
 
   return {
     installed: false,

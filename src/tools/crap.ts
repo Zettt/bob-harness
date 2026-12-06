@@ -161,22 +161,27 @@ export function parseLcov(lcovContent: string, rootDir: string = process.cwd()):
   return data;
 }
 
+function countInstrumentedSpan(
+  fileMap: Map<number, number>,
+  startLine: number,
+  endLine: number
+): { total: number; covered: number } {
+  let total = 0;
+  let covered = 0;
+  for (const [lineNum, hits] of fileMap.entries()) {
+    if (lineNum >= startLine && lineNum <= endLine) {
+      total++;
+      if (hits > 0) covered++;
+    }
+  }
+  return { total, covered };
+}
+
 function computeSpanCoverage(fileMap: Map<number, number> | undefined, startLine: number, endLine: number): number {
   if (!fileMap) return 0;
-  let totalLines = 0;
-  let coveredLines = 0;
-
-  for (const [lineNum, hits] of fileMap.entries()) {
-    if (lineNum < startLine || lineNum > endLine) continue;
-    totalLines++;
-    if (hits > 0) coveredLines++;
-  }
-
-  if (totalLines === 0) {
-    const anyFileHit = [...fileMap.values()].some((h) => h > 0);
-    return anyFileHit ? 1 : 0;
-  }
-  return coveredLines / totalLines;
+  const { total, covered } = countInstrumentedSpan(fileMap, startLine, endLine);
+  if (total > 0) return covered / total;
+  return [...fileMap.values()].some((h) => h > 0) ? 1 : 0;
 }
 
 function resolveFunctionCoverage(

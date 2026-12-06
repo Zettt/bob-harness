@@ -85,5 +85,18 @@ describe("Standalone HTML Architecture Viewer & Optional Archify Probe", () => {
     expect(present.location).toBe(mockBin);
     expect(present.message).toContain("Archify detected");
     expect(present.message).toContain("optional");
+
+    const viaEnv = detectArchifyInstallation({ envPath: mockBin });
+    expect(viaEnv.installed).toBe(true);
+
+    const viaPath = detectArchifyInstallation({
+      envPath: undefined,
+      candidatePaths: [],
+      checkPathCmd: () => true,
+    });
+    expect(viaPath.installed).toBe(true);
+
+    const defaultProbe = detectArchifyInstallation({ candidatePaths: [] });
+    expect(typeof defaultProbe.installed).toBe("boolean");
   });
 });

@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { dispatchCli, openFileInBrowser, scanTsFiles } from "../src/cli";
 import { Orchestrator } from "../src/index";
 
 const CLI_PATH = join(process.cwd(), "src", "cli.ts");
@@ -136,6 +137,63 @@ describe("CLI Surface & Guardrails", () => {
       const viewRes = runCli(["view", "--project", dir, "--story", "demo", "--no-open"], dir);
       expect(viewRes.status).toBe(0);
       expect(viewRes.stdout).toContain("Archify");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("exercises dispatchCli handlers in-process across help, arch, crap, mutation, view, and error branches", () => {
+    const dir = mkdtempSync(join(tmpdir(), "bob-cli-inproc-"));
+    try {
+      expect(dispatchCli(["--help"])).toBe(0);
+      expect(dispatchCli(["unknown-subcmd"])).toBe(1);
+
+      mkdirSync(join(dir, "src", "domain"), { recursive: true });
+      mkdirSync(join(dir, "src", "adapters"), { recursive: true });
+      const domFile = join(dir, "src", "domain", "rule.ts");
+      const adpFile = join(dir, "src", "adapters", "store.ts");
+      const testFile = join(dir, "rule.test.ts");
+      writeFileSync(adpFile, "export const store = 1;\n");
+      writeFileSync(domFile, "export function ok(n: number) { return n >= 1; }\n");
+      writeFileSync(
+        testFile,
+        'import { expect, test } from "bun:test";\nimport { ok } from "./src/domain/rule";\ntest("ok", () => { expect(ok(2)).toBe(true); });\n'
+      );
+
+      expect(scanTsFiles(dir).length).toBe(2);
+      expect(dispatchCli(["check-arch", dir, "--html", join(dir, "out.html"), "--archify", join(dir, "out.json")])).toBe(0);
+      expect(dispatchCli(["view", "--project", dir, "--story", "s1", "--no-open"])).toBe(0);
+
+      const lcovFile = join(dir, "lcov.info");
+      writeFileSync(lcovFile, "");
+      expect(dispatchCli(["check-crap", domFile])).toBe(0);
+      expect(dispatchCli(["check-crap", join(dir, "missing-dir")])).toBe(1);
+      expect(dispatchCli(["check-crap", domFile, "--lcov", join(dir, "missing.lcov")])).toBe(1);
+
+      // Weak test (ok(1)=true; ok(2) untested so >= -> > survives on n=1!) + range + lcov
+      writeFileSync(lcovFile, `SF:${domFile}\nDA:1,1\nend_of_record\n`);
+      expect(dispatchCli(["check-mutation"])).toBe(1);
+      expect(
+        dispatchCli([
+          "check-mutation",
+          "--file",
+          domFile,
+          "--range",
+          "1",
+          "1",
+          "--lcov",
+          lcovFile,
+          "--test-cmd",
+          `bun test ${testFile}`,
+        ])
+      ).toBe(1);
+
+      let fallbackTriggered = false;
+      openFileInBrowser(join(dir, "out.html"), () => {
+        fallbackTriggered = true;
+        throw new Error("headless");
+      });
+      expect(fallbackTriggered).toBe(true);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
