@@ -25,6 +25,17 @@ DEFAULT_FORBIDDEN: dict[str, set[str]] = {
 }
 
 
+def _apply_allowed_imports(forbidden: dict[str, set[str]], raw_allowed: dict, layer_names: set[str]) -> None:
+    for src_layer, allowed in raw_allowed.items():
+        allowed_set = set(allowed)
+        forbidden[src_layer] = layer_names - allowed_set
+
+
+def _apply_forbidden_imports(forbidden: dict[str, set[str]], raw_forbidden: dict) -> None:
+    for src_layer, banned in raw_forbidden.items():
+        forbidden[src_layer] = set(banned)
+
+
 def load_rules(rules_path: Path | None) -> tuple[dict[str, list[str]], dict[str, set[str]]]:
     layers = {k: list(v) for k, v in DEFAULT_LAYERS.items()}
     forbidden = {k: set(v) for k, v in DEFAULT_FORBIDDEN.items()}
@@ -32,17 +43,18 @@ def load_rules(rules_path: Path | None) -> tuple[dict[str, list[str]], dict[str,
         return layers, forbidden
     raw = json.loads(rules_path.read_text(encoding="utf-8"))
     if isinstance(raw.get("layers"), dict):
-        for layer_name, patterns in raw["layers"].items():
-            layers[layer_name] = list(patterns)
+        layers.update(raw["layers"])
+    if isinstance(raw.get("allowedImports"), dict):
+        _apply_allowed_imports(forbidden, raw["allowedImports"], set(layers.keys()))
     if isinstance(raw.get("forbidden_imports"), dict):
-        for src_layer, banned in raw["forbidden_imports"].items():
-            forbidden[src_layer] = set(banned)
+        _apply_forbidden_imports(forbidden, raw["forbidden_imports"])
     return layers, forbidden
 
 
-def classify_layer(module: str, layers: dict[str, list[str]]) -> str:
+def classify_layer(module: str, layers: dict[str, list[str]], rel_path: str = "") -> str:
+    norm_path = f"/{rel_path.replace(chr(92), '/')}" if rel_path else ""
     for layer_name, patterns in layers.items():
-        if any(p in module or module.endswith(p) for p in patterns):
+        if any((p in module or module.endswith(p) or (norm_path and p in norm_path)) for p in patterns):
             return layer_name
     return "other"
 
@@ -65,46 +77,77 @@ def resolve_relative_module(current_mod: str, is_pkg_init: bool, level: int, mod
     return prefix
 
 
-def scan_stdlib_graph(package: str, root_dir: Path) -> tuple[dict[str, str], dict[str, set[str]]]:
-    pkg_dir = locate_package_dir(package, root_dir)
+def _collect_module_paths(pkg_dir: Path, root_dir: Path) -> dict[str, str]:
     base_parent = pkg_dir.parent
     module_paths: dict[str, str] = {}
-
     for py_file in sorted(pkg_dir.rglob("*.py")):
-        rel_to_parent = py_file.relative_to(base_parent)
-        parts = list(rel_to_parent.with_suffix("").parts)
-        if parts[-1] == "__init__":
+        parts = list(py_file.relative_to(base_parent).with_suffix("").parts)
+        if parts and parts[-1] == "__init__":
             parts = parts[:-1]
-        if not parts:
-            continue
-        mod_name = ".".join(parts)
-        module_paths[mod_name] = py_file.relative_to(root_dir).as_posix()
+        if parts:
+            module_paths[".".join(parts)] = py_file.relative_to(root_dir).as_posix()
+    return module_paths
 
+
+def _extract_direct_imports(node: ast.Import, mod_name: str, known_modules: set[str]) -> set[str]:
+    targets: set[str] = set()
+    for alias in node.names:
+        target = match_known_module(alias.name, known_modules)
+        if target and target != mod_name:
+            targets.add(target)
+    return targets
+
+
+def _extract_from_imports(
+    node: ast.ImportFrom,
+    mod_name: str,
+    is_init: bool,
+    known_modules: set[str],
+) -> set[str]:
+    base_mod = (
+        resolve_relative_module(mod_name, is_init, node.level, node.module)
+        if node.level > 0
+        else (node.module or "")
+    )
+    targets: set[str] = set()
+    for alias in node.names:
+        candidate = f"{base_mod}.{alias.name}" if base_mod else alias.name
+        target = match_known_module(candidate, known_modules) or match_known_module(base_mod, known_modules)
+        if target and target != mod_name:
+            targets.add(target)
+    return targets
+
+
+def _extract_import_targets(
+    node: ast.AST,
+    mod_name: str,
+    is_init: bool,
+    known_modules: set[str],
+) -> set[str]:
+    if isinstance(node, ast.Import):
+        return _extract_direct_imports(node, mod_name, known_modules)
+    if isinstance(node, ast.ImportFrom):
+        return _extract_from_imports(node, mod_name, is_init, known_modules)
+    return set()
+
+
+def _scan_file_imports(py_file: Path, mod_name: str, known_modules: set[str]) -> set[str]:
+    is_init = py_file.name == "__init__.py"
+    tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
+    found: set[str] = set()
+    for node in ast.walk(tree):
+        found.update(_extract_import_targets(node, mod_name, is_init, known_modules))
+    return found
+
+
+def scan_stdlib_graph(package: str, root_dir: Path) -> tuple[dict[str, str], dict[str, set[str]]]:
+    pkg_dir = locate_package_dir(package, root_dir)
+    module_paths = _collect_module_paths(pkg_dir, root_dir)
     known_modules = set(module_paths.keys())
-    imports_map: dict[str, set[str]] = {m: set() for m in known_modules}
-
-    for mod_name, rel_str in module_paths.items():
-        py_file = root_dir / rel_str
-        is_init = py_file.name == "__init__.py"
-        tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Import):
-                for alias in node.names:
-                    target = match_known_module(alias.name, known_modules)
-                    if target and target != mod_name:
-                        imports_map[mod_name].add(target)
-            elif isinstance(node, ast.ImportFrom):
-                base_mod = (
-                    resolve_relative_module(mod_name, is_init, node.level, node.module)
-                    if node.level > 0
-                    else (node.module or "")
-                )
-                for alias in node.names:
-                    candidate = f"{base_mod}.{alias.name}" if base_mod else alias.name
-                    target = match_known_module(candidate, known_modules) or match_known_module(base_mod, known_modules)
-                    if target and target != mod_name:
-                        imports_map[mod_name].add(target)
-
+    imports_map = {
+        mod_name: _scan_file_imports(root_dir / rel_str, mod_name, known_modules)
+        for mod_name, rel_str in module_paths.items()
+    }
     return module_paths, imports_map
 
 
@@ -119,13 +162,24 @@ def match_known_module(candidate: str, known_modules: set[str]) -> str | None:
     return None
 
 
+def _resolve_grimp_module_path(mod: str, pkg_dir: Path, root_dir: Path) -> str:
+    rel_base = pkg_dir.parent.relative_to(root_dir).as_posix()
+    prefix = "" if rel_base == "." else f"{rel_base}/"
+    mod_rel = mod.replace(".", "/")
+    init_candidate = root_dir / f"{prefix}{mod_rel}/__init__.py"
+    if init_candidate.exists():
+        return f"{prefix}{mod_rel}/__init__.py"
+    return f"{prefix}{mod_rel}.py"
+
+
 def build_module_graph(package: str, root_dir: Path) -> tuple[dict[str, str], dict[str, set[str]]]:
     if grimp is not None:
+        pkg_dir = locate_package_dir(package, root_dir)
         for candidate in (root_dir, root_dir / "src"):
             if candidate.is_dir() and str(candidate) not in sys.path:
                 sys.path.insert(0, str(candidate))
         graph = grimp.build_graph(package)
-        paths = {mod: f"src/{mod.replace('.', '/')}.py" for mod in sorted(graph.modules)}
+        paths = {mod: _resolve_grimp_module_path(mod, pkg_dir, root_dir) for mod in sorted(graph.modules)}
         edges = {mod: set(graph.find_modules_directly_imported_by(mod)) for mod in sorted(graph.modules)}
         return paths, edges
     return scan_stdlib_graph(package, root_dir)
@@ -196,6 +250,29 @@ def build_archify_payload(package: str, data: dict, nodes: list[dict], edges: li
     }
 
 
+def _build_nodes_and_edges(
+    module_paths: dict[str, str],
+    imports_map: dict[str, set[str]],
+    layers: dict[str, list[str]],
+    forbidden: dict[str, set[str]],
+) -> tuple[list[dict], list[dict]]:
+    nodes = []
+    edges = []
+    for mod in sorted(module_paths.keys()):
+        layer = classify_layer(mod, layers, module_paths[mod])
+        nodes.append({"id": mod, "name": mod.split(".")[-1], "layer": layer, "path": module_paths[mod]})
+        for downstream in sorted(imports_map.get(mod, set())):
+            downstream_layer = classify_layer(downstream, layers, module_paths.get(downstream, ""))
+            is_violation = downstream_layer in forbidden.get(layer, set())
+            rule_violated = (
+                f"Layer '{layer}' ({mod}) cannot import '{downstream_layer}' ({downstream})"
+                if is_violation
+                else None
+            )
+            edges.append({"from": mod, "to": downstream, "isViolation": is_violation, "ruleViolated": rule_violated})
+    return nodes, edges
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Export Clean Architecture graph to JSON.")
     parser.add_argument("--package", "-p", required=True, help="Root Python package name (e.g. my_service)")
@@ -207,33 +284,7 @@ def main() -> None:
     args = parser.parse_args()
     layers, forbidden = load_rules(args.rules)
     module_paths, imports_map = build_module_graph(args.package, args.root_dir.resolve())
-
-    nodes = []
-    edges = []
-
-    for mod in sorted(module_paths.keys()):
-        layer = classify_layer(mod, layers)
-        nodes.append({
-            "id": mod,
-            "name": mod.split(".")[-1],
-            "layer": layer,
-            "path": module_paths[mod],
-        })
-        for downstream in sorted(imports_map.get(mod, set())):
-            downstream_layer = classify_layer(downstream, layers)
-            banned_targets = forbidden.get(layer, set())
-            is_violation = downstream_layer in banned_targets
-            rule_violated = (
-                f"Layer '{layer}' ({mod}) cannot import '{downstream_layer}' ({downstream})"
-                if is_violation
-                else None
-            )
-            edges.append({
-                "from": mod,
-                "to": downstream,
-                "isViolation": is_violation,
-                "ruleViolated": rule_violated,
-            })
+    nodes, edges = _build_nodes_and_edges(module_paths, imports_map, layers, forbidden)
 
     out_dir = args.output_dir or Path(f".scratch/runs/{args.story}")
     out_dir.mkdir(parents=True, exist_ok=True)

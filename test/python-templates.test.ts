@@ -207,4 +207,60 @@ describe("Python Verification Templates", () => {
     expect(report.total_mutants).toBeGreaterThanOrEqual(2);
     expect(report.survived_mutants).toBe(0);
   });
+
+  it("supports allowedImports + path patterns in export_arch_graph.py and treats files absent from --cov-file as 0% coverage", () => {
+    const pkgDir = join(workDir, "svc");
+    mkdirSync(join(pkgDir, "domain"), { recursive: true });
+    mkdirSync(join(pkgDir, "adapters"), { recursive: true });
+    writeFileSync(join(pkgDir, "__init__.py"), "");
+    writeFileSync(join(pkgDir, "domain", "__init__.py"), "");
+    writeFileSync(join(pkgDir, "adapters", "__init__.py"), "");
+    writeFileSync(join(pkgDir, "adapters", "repo.py"), "DATA = 1\n");
+    writeFileSync(join(pkgDir, "domain", "core.py"), "from svc.adapters.repo import DATA\n");
+
+    const rulesFile = join(workDir, "architecture_rules.json");
+    writeFileSync(
+      rulesFile,
+      JSON.stringify({
+        layers: { domain: ["/domain/"], adapters: ["/adapters/"] },
+        allowedImports: { domain: ["domain"], adapters: ["domain", "adapters"] },
+      })
+    );
+
+    const outDir = join(workDir, "arch-out");
+    const archRes = spawnSync(
+      "python3",
+      [
+        join(TEMPLATES_DIR, "export_arch_graph.py"),
+        "--package",
+        "svc",
+        "--root-dir",
+        workDir,
+        "--rules",
+        rulesFile,
+        "--output-dir",
+        outDir,
+      ],
+      { encoding: "utf-8" }
+    );
+    expect(archRes.status).toBe(0);
+    const graph = JSON.parse(readFileSync(join(outDir, "architecture-graph.json"), "utf-8"));
+    expect(graph.passed).toBe(false);
+    expect(graph.violations.length).toBe(1);
+
+    const pyFile = join(workDir, "unloaded.py");
+    writeFileSync(pyFile, "def branchy(x):\n    if x > 1:\n        return 1\n    if x < 0:\n        return -1\n    return 0\n");
+    const emptyCovFile = join(workDir, "cov.json");
+    writeFileSync(emptyCovFile, JSON.stringify({ files: {} }));
+
+    const crapRes = spawnSync(
+      "python3",
+      [join(TEMPLATES_DIR, "check_crap.py"), "--file", pyFile, "--cov-file", emptyCovFile, "--json"],
+      { encoding: "utf-8" }
+    );
+    expect(crapRes.status).toBe(1);
+    const crapReport = JSON.parse(crapRes.stdout);
+    expect(crapReport.functions[0].coverage).toBe(0);
+    expect(crapReport.functions[0].crap).toBe(12);
+  });
 });

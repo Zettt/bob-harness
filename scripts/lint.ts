@@ -46,7 +46,7 @@ function checkSyntax(filePath: string, content: string): string[] {
   });
 }
 
-function lintRepository(rootDir: string): string[] {
+export function lintRepository(rootDir: string): string[] {
   const targets = collectLintTargets(rootDir);
   const violations: string[] = [];
   for (const file of targets) {
@@ -61,9 +61,11 @@ function lintRepository(rootDir: string): string[] {
   return violations;
 }
 
-const violations = lintRepository(process.cwd());
-if (violations.length > 0) {
-  for (const v of violations) console.error(v);
-  process.exit(1);
+if (import.meta.main) {
+  const violations = lintRepository(process.cwd());
+  if (violations.length > 0) {
+    for (const v of violations) console.error(v);
+    process.exit(1);
+  }
+  console.log("PASS: Lint checks clean.");
 }
-console.log("PASS: Lint checks clean.");

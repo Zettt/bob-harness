@@ -8,7 +8,7 @@ import {
 import { analyzeFileCrap, parseLcov, type LcovCoverageData } from "./tools/crap";
 import { evaluateFileMutation } from "./tools/mutation";
 import { execSync } from "node:child_process";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { existsSync, statSync, readdirSync, readFileSync, mkdirSync, writeFileSync } from "node:fs";
 
 const HELP_TEXT = `Bob Harness Deterministic Verification CLI
@@ -158,28 +158,46 @@ function runCoverageCollection(args: string[]): string {
   return ".scratch/coverage/lcov.info";
 }
 
-function resolveCliLcovData(args: string[]): LcovCoverageData | undefined {
+function resolveLcovRoot(lcovPath: string): string {
+  const abs = resolve(lcovPath);
+  const norm = abs.replace(/\\/g, "/");
+  if (norm.endsWith("/.scratch/coverage/lcov.info")) {
+    return dirname(dirname(dirname(abs)));
+  }
+  return dirname(abs);
+}
+
+function resolveCliLcovData(args: string[]): { lcovData: LcovCoverageData; rootDir: string } | undefined {
   const lcovPath = getFlagValue(args, "--lcov") ?? (args.includes("--coverage") ? runCoverageCollection(args) : undefined);
   if (!lcovPath) return undefined;
   if (!existsSync(lcovPath)) throw new Error(`LCOV file not found: ${lcovPath}`);
-  return parseLcov(readFileSync(lcovPath, "utf-8"), process.cwd());
+  const rootDir = resolveLcovRoot(lcovPath);
+  return { lcovData: parseLcov(readFileSync(lcovPath, "utf-8"), rootDir), rootDir };
 }
 
-function printCrapViolations(file: string, maxFoundCrap: number, violations: ReturnType<typeof analyzeFileCrap>["violations"]): void {
+function printCrapViolations(
+  file: string,
+  maxFoundCrap: number,
+  violations: ReturnType<typeof analyzeFileCrap>["violations"],
+  isStatic: boolean
+): void {
   console.error(`\nCRAP VIOLATION in ${file} (Max CRAP: ${maxFoundCrap}):`);
   for (const fn of violations) {
-    const covPct = Math.round(fn.coverage * 1000) / 10;
-    console.error(`  - ${fn.functionName} (line ${fn.line}): CC=${fn.cyclomaticComplexity}, Cov=${covPct}%, CRAP=${fn.crap}`);
+    const covLabel = isStatic ? "N/A (static)" : `${Math.round(fn.coverage * 1000) / 10}%`;
+    console.error(`  - ${fn.functionName} (line ${fn.line}): CC=${fn.cyclomaticComplexity}, Cov=${covLabel}, CRAP=${fn.crap}`);
   }
 }
 
-function auditFilesForCrap(files: string[], threshold: number, lcovData?: LcovCoverageData): number {
+function auditFilesForCrap(files: string[], threshold: number, lcovInfo?: { lcovData: LcovCoverageData; rootDir: string }): number {
   let totalViolations = 0;
   for (const file of files) {
-    const report = analyzeFileCrap(file, undefined, threshold, { lcovData, rootDir: process.cwd() });
+    const report = analyzeFileCrap(file, undefined, threshold, {
+      lcovData: lcovInfo?.lcovData,
+      rootDir: lcovInfo?.rootDir ?? process.cwd(),
+    });
     if (report.passed) continue;
     totalViolations += report.violations.length;
-    printCrapViolations(file, report.maxFoundCrap, report.violations);
+    printCrapViolations(file, report.maxFoundCrap, report.violations, report.mode === "static");
   }
   return totalViolations;
 }
@@ -194,14 +212,14 @@ function handleCheckCrap(args: string[]): number {
     return 1;
   }
 
-  const lcovData = resolveCliLcovData(args);
-  if (!lcovData) {
+  const lcovInfo = resolveCliLcovData(args);
+  if (!lcovInfo) {
     console.log(
       "Note: Running in static complexity-only mode (pass --lcov <lcov.info> or --coverage for coverage-weighted CRAP scores)."
     );
   }
 
-  const totalViolations = auditFilesForCrap(files, threshold, lcovData);
+  const totalViolations = auditFilesForCrap(files, threshold, lcovInfo);
   if (totalViolations === 0) {
     console.log(`PASS: All analyzed functions in ${files.length} file(s) satisfy CRAP <= ${threshold}.`);
     return 0;
@@ -253,7 +271,7 @@ function handleCheckMutation(args: string[]): number {
     baseRef: getFlagValue(args, "--base"),
     testCommand: getFlagValue(args, "--test-cmd"),
     lineRange: parseLineRange(args),
-    lcovData: resolveCliLcovData(args),
+    lcovData: resolveCliLcovData(args)?.lcovData,
   });
 
   console.log(`\nMutation Report for ${filePath}:`);

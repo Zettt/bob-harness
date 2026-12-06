@@ -166,7 +166,13 @@ describe("CLI Surface & Guardrails", () => {
 
       const lcovFile = join(dir, "lcov.info");
       writeFileSync(lcovFile, "");
+      const highCrapFile = join(dir, "src", "domain", "branchy.ts");
+      writeFileSync(
+        highCrapFile,
+        "export function branchy(n: number) {\n  if (n > 10) return 10;\n  if (n < 0) return 0;\n  return n;\n}\n"
+      );
       expect(dispatchCli(["check-crap", domFile])).toBe(0);
+      expect(dispatchCli(["check-crap", highCrapFile, "--lcov", lcovFile])).toBe(1);
       expect(dispatchCli(["check-crap", join(dir, "missing-dir")])).toBe(1);
       expect(dispatchCli(["check-crap", domFile, "--lcov", join(dir, "missing.lcov")])).toBe(1);
 

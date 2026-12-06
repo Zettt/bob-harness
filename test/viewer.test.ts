@@ -59,7 +59,24 @@ describe("Standalone HTML Architecture Viewer & Optional Archify Probe", () => {
     expect(html).toContain("src/domain/user.ts");
     expect(html).toContain("src/adapters/db.ts");
     expect(html).toContain("Domain layer cannot import outer layers");
+    expect(html).toContain('class="arch-layer"');
+    expect(html).toContain('class="arch-edge"');
+    expect(html).toContain("is-highlighted");
     expect(html).not.toContain("https://cdn.");
+
+    const extReport: ArchitectureReport = {
+      passed: false,
+      violations: [{ from: "src/domain/user.ts", to: "node:fs", rule: "Forbidden domain import", line: 1 }],
+      graph: {
+        nodes: [{ id: "src/domain/user.ts", name: "user.ts", layer: "domain", path: "src/domain/user.ts" }],
+        edges: [{ from: "src/domain/user.ts", to: "node:fs", isViolation: true, ruleViolated: "Forbidden domain import" }],
+      },
+    };
+    const extHtmlPath = join(workDir, "ext.html");
+    renderStandaloneArchitectureHtml(extReport, extHtmlPath);
+    const extHtml = readFileSync(extHtmlPath, "utf-8");
+    expect(extHtml).toContain('data-to="node:fs"');
+    expect(extHtml).toContain('data-node-id="node:fs"');
   });
 
   it("detects Archify presence and absence deterministically via injected candidate paths", () => {

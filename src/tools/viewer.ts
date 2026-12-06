@@ -107,20 +107,55 @@ interface PositionedNode {
   height: number;
 }
 
-function layoutNodes(nodes: ArchitectureNode[]): { positioned: PositionedNode[]; width: number; height: number } {
-  const activeLayers = LAYER_ORDER.filter((layer) => nodes.some((n) => n.layer === layer));
+interface LayerGroupLayout {
+  layer: ArchitectureLayer;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  count: number;
+}
+
+function collectExternalTargets(nodes: ArchitectureNode[], edges: ArchitectureEdge[]): ArchitectureNode[] {
+  const knownIds = new Set(nodes.map((n) => n.id));
+  const externals: ArchitectureNode[] = [];
+  for (const edge of edges) {
+    if (!knownIds.has(edge.to)) {
+      knownIds.add(edge.to);
+      externals.push({ id: edge.to, name: edge.to, layer: "other", path: edge.to });
+    }
+  }
+  return externals;
+}
+
+function layoutNodes(
+  nodes: ArchitectureNode[],
+  edges: ArchitectureEdge[]
+): { positioned: PositionedNode[]; layers: LayerGroupLayout[]; width: number; height: number } {
+  const allNodes = [...nodes, ...collectExternalTargets(nodes, edges)];
+  const activeLayers = LAYER_ORDER.filter((layer) => allNodes.some((n) => n.layer === layer));
   const columns = activeLayers.length > 0 ? activeLayers : (["other"] as ArchitectureLayer[]);
   const positioned: PositionedNode[] = [];
+  const layers: LayerGroupLayout[] = [];
   let maxRows = 1;
 
   columns.forEach((layer, colIdx) => {
-    const inLayer = nodes.filter((n) => n.layer === layer);
+    const inLayer = allNodes.filter((n) => n.layer === layer);
     maxRows = Math.max(maxRows, inLayer.length);
+    const colX = 32 + colIdx * 230;
+    layers.push({
+      layer,
+      x: colX - 10,
+      y: 22,
+      width: 210,
+      height: inLayer.length * 82 + 54,
+      count: inLayer.length,
+    });
     inLayer.forEach((node, rowIdx) => {
       positioned.push({
         node,
-        x: 40 + colIdx * 230,
-        y: 70 + rowIdx * 82,
+        x: colX,
+        y: 66 + rowIdx * 82,
         width: 190,
         height: 54,
       });
@@ -129,9 +164,23 @@ function layoutNodes(nodes: ArchitectureNode[]): { positioned: PositionedNode[];
 
   return {
     positioned,
+    layers,
     width: Math.max(680, columns.length * 230 + 60),
     height: Math.max(320, maxRows * 82 + 100),
   };
+}
+
+function renderLayerGroups(layers: LayerGroupLayout[]): string {
+  return layers
+    .map((group) => {
+      const color = LAYER_COLORS[group.layer];
+      const safeLayer = escapeHtml(group.layer);
+      return `<g class="arch-layer" data-layer="${safeLayer}" style="cursor:pointer">
+  <rect x="${group.x}" y="${group.y}" width="${group.width}" height="${group.height}" rx="10" fill="#0f172a" fill-opacity="0.55" stroke="${color}" stroke-opacity="0.45" stroke-width="1.5" />
+  <text x="${group.x + 12}" y="${group.y + 24}" fill="${color}" font-size="11" font-weight="700" font-family="ui-monospace, monospace">${escapeHtml(group.layer.toUpperCase())} (${group.count})</text>
+</g>`;
+    })
+    .join("\n");
 }
 
 function renderSvgEdges(edges: ArchitectureEdge[], nodeMap: Map<string, PositionedNode>): string {
@@ -147,7 +196,7 @@ function renderSvgEdges(edges: ArchitectureEdge[], nodeMap: Map<string, Position
       const stroke = edge.isViolation ? "#dc2626" : "#64748b";
       const dash = edge.isViolation ? ' stroke-dasharray="6,4"' : "";
       const marker = edge.isViolation ? "url(#arrow-violation)" : "url(#arrow-valid)";
-      return `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${stroke}" stroke-width="${edge.isViolation ? 2.4 : 1.5}"${dash} marker-end="${marker}" />`;
+      return `<line class="arch-edge" data-from="${escapeHtml(edge.from)}" data-to="${escapeHtml(edge.to)}" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${stroke}" stroke-width="${edge.isViolation ? 2.4 : 1.5}"${dash} marker-end="${marker}" />`;
     })
     .join("\n");
 }
@@ -158,11 +207,11 @@ function renderSvgNodes(positioned: PositionedNode[]): string {
       const fill = LAYER_COLORS[node.layer];
       const safeId = escapeHtml(node.id);
       const safeName = escapeHtml(node.name);
-      const safeLayer = escapeHtml(node.layer.toUpperCase());
-      return `<g class="arch-node" data-node-id="${safeId}" transform="translate(${x},${y})" style="cursor:pointer">
+      const safeLayer = escapeHtml(node.layer);
+      return `<g class="arch-node" data-node-id="${safeId}" data-layer="${safeLayer}" transform="translate(${x},${y})" style="cursor:pointer">
   <rect width="${width}" height="${height}" rx="8" fill="#0f172a" stroke="${fill}" stroke-width="2" />
   <text x="12" y="22" fill="#f8fafc" font-size="13" font-weight="600" font-family="system-ui, sans-serif">${safeName}</text>
-  <text x="12" y="40" fill="#94a3b8" font-size="10" font-family="ui-monospace, monospace">${safeLayer}</text>
+  <text x="12" y="40" fill="#94a3b8" font-size="10" font-family="ui-monospace, monospace">${escapeHtml(node.layer.toUpperCase())}</text>
 </g>`;
     })
     .join("\n");
@@ -182,11 +231,12 @@ function renderViolationsSection(report: ArchitectureReport): string {
 }
 
 function buildHtmlDocument(title: string, report: ArchitectureReport): string {
-  const { positioned, width, height } = layoutNodes(report.graph.nodes);
+  const { positioned, layers, width, height } = layoutNodes(report.graph.nodes, report.graph.edges);
   const nodeMap = new Map(positioned.map((p) => [p.node.id, p]));
+  const svgLayers = renderLayerGroups(layers);
   const svgEdges = renderSvgEdges(report.graph.edges, nodeMap);
   const svgNodes = renderSvgNodes(positioned);
-  const payloadJson = JSON.stringify({ nodes: report.graph.nodes, edges: report.graph.edges }).replace(/</g, "\\u003c");
+  const payloadJson = JSON.stringify({ nodes: positioned.map((p) => p.node), edges: report.graph.edges }).replace(/</g, "\\u003c");
 
   return `<!DOCTYPE html>
 <html lang="en">
@@ -208,6 +258,8 @@ function buildHtmlDocument(title: string, report: ArchitectureReport): string {
   .fail-banner { padding: 10px 12px; background: #450a0a; color: #fecaca; border-radius: 6px; margin-bottom: 14px; }
   code { font-family: ui-monospace, monospace; font-size: 12px; color: #93c5fd; }
   ul { padding-left: 18px; margin: 8px 0; }
+  .is-dimmed { opacity: 0.22; }
+  .is-highlighted rect { stroke-width: 3; }
 </style>
 </head>
 <body>
@@ -227,13 +279,14 @@ function buildHtmlDocument(title: string, report: ArchitectureReport): string {
           <path d="M0,0 L8,4 L0,8 Z" fill="#dc2626" />
         </marker>
       </defs>
+      ${svgLayers}
       ${svgEdges}
       ${svgNodes}
     </svg>
   </div>
   <aside id="inspector">
     <h3>Module Inspector</h3>
-    <p>Select a module node to inspect its source path and dependency edges.</p>
+    <p>Select a layer or module node to highlight dependencies and inspect source paths.</p>
     <ul>
       ${report.graph.nodes.map((n) => `<li><code>${escapeHtml(n.path)}</code> (${escapeHtml(n.layer)})</li>`).join("\n      ")}
     </ul>
@@ -242,6 +295,27 @@ function buildHtmlDocument(title: string, report: ArchitectureReport): string {
 <script>
   const GRAPH = ${payloadJson};
   const inspector = document.getElementById("inspector");
+  function applyHighlight(selectedIds) {
+    document.querySelectorAll(".arch-node").forEach((n) => {
+      const id = n.getAttribute("data-node-id");
+      n.classList.toggle("is-dimmed", selectedIds.size > 0 && !selectedIds.has(id));
+      n.classList.toggle("is-highlighted", selectedIds.has(id));
+    });
+    document.querySelectorAll(".arch-edge").forEach((e) => {
+      const active = selectedIds.has(e.getAttribute("data-from")) && selectedIds.has(e.getAttribute("data-to"));
+      e.classList.toggle("is-dimmed", selectedIds.size > 0 && !active);
+    });
+  }
+  document.querySelectorAll(".arch-layer").forEach((el) => {
+    el.addEventListener("click", () => {
+      const layer = el.getAttribute("data-layer");
+      const mods = GRAPH.nodes.filter((n) => n.layer === layer);
+      applyHighlight(new Set(mods.map((m) => m.id)));
+      if (!inspector) return;
+      inspector.innerHTML = "<h3>Layer: " + layer + " (" + mods.length + ")</h3><ul>" +
+        mods.map((m) => "<li><code>" + m.path + "</code></li>").join("") + "</ul>";
+    });
+  });
   document.querySelectorAll(".arch-node").forEach((el) => {
     el.addEventListener("click", () => {
       const id = el.getAttribute("data-node-id");
@@ -249,6 +323,8 @@ function buildHtmlDocument(title: string, report: ArchitectureReport): string {
       if (!mod || !inspector) return;
       const outEdges = GRAPH.edges.filter((e) => e.from === id);
       const inEdges = GRAPH.edges.filter((e) => e.to === id);
+      const connected = new Set([id, ...outEdges.map((e) => e.to), ...inEdges.map((e) => e.from)]);
+      applyHighlight(connected);
       inspector.innerHTML = "<h3>" + mod.name + "</h3>" +
         "<p><strong>Layer:</strong> " + mod.layer + "<br/><strong>Source:</strong> <code>" + mod.path + "</code></p>" +
         "<h4>Imports (" + outEdges.length + ")</h4><ul>" +

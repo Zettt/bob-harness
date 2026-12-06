@@ -144,4 +144,24 @@ const legacy = require("../adapters/legacy");
     expect(orderComp?.sublabel).toBe("DOMAIN");
     expect(orderComp?.sources?.[0].path).toContain("order.ts");
   });
+
+  it("scans sibling layers under src/ even when src/app/ exists and loads parent architecture_rules.json", () => {
+    mkdirSync(join(projectDir, "src", "domain"), { recursive: true });
+    mkdirSync(join(projectDir, "src", "app"), { recursive: true });
+    writeFileSync(
+      join(projectDir, "architecture_rules.json"),
+      JSON.stringify({
+        layers: { domain: ["/domain/"], usecases: ["/app/"] },
+        allowedImports: { domain: ["domain"], usecases: ["domain", "usecases"] },
+      })
+    );
+    writeFileSync(join(projectDir, "src", "domain", "core.ts"), "export const x = 1;\n");
+    writeFileSync(join(projectDir, "src", "app", "entry.ts"), 'import { x } from "../domain/core";\nexport const y = x;\n');
+
+    const report = checkArchitecture(join(projectDir, "src"));
+    expect(report.passed).toBe(true);
+    expect(report.graph.nodes.length).toBe(2);
+    expect(report.graph.nodes.some((n) => n.path.includes("domain/core.ts"))).toBe(true);
+    expect(report.graph.nodes.some((n) => n.path.includes("app/entry.ts"))).toBe(true);
+  });
 });

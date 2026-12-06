@@ -83,65 +83,69 @@ def calculate_crap(cc: int, coverage: float) -> float:
     return round((cc**2) * ((1.0 - cov) ** 3) + cc, 2)
 
 
-def get_coverage_data(target_file: Path, cov_file: Path | None) -> dict[int, bool]:
-    """Return map of line_number -> is_executed for target file."""
-    if cov_file and cov_file.exists():
-        data = json.loads(cov_file.read_text(encoding="utf-8"))
-    else:
-        tmp_cov = Path(".scratch/crap_coverage.json")
-        tmp_cov.parent.mkdir(parents=True, exist_ok=True)
-        dot_cov = Path(".scratch/.coverage_crap")
-        cmd_run = [
-            "uv",
-            "run",
-            "coverage",
-            "run",
-            f"--data-file={dot_cov.as_posix()}",
-            f"--source={target_file.as_posix()}",
-            "-m",
-            "pytest",
-            "-q",
-        ]
-        res = subprocess.run(cmd_run, capture_output=True, text=True)
-        if res.returncode != 0 and not dot_cov.exists():
-            sys.stderr.write(f"Coverage run failed: {res.stderr}\n")
-            return {}
+def _collect_coverage_json(target_file: Path) -> dict | None:
+    tmp_cov = Path(".scratch/crap_coverage.json")
+    tmp_cov.parent.mkdir(parents=True, exist_ok=True)
+    dot_cov = Path(".scratch/.coverage_crap")
+    cmd_run = [
+        "uv",
+        "run",
+        "coverage",
+        "run",
+        f"--data-file={dot_cov.as_posix()}",
+        f"--source={target_file.as_posix()}",
+        "-m",
+        "pytest",
+        "-q",
+    ]
+    res = subprocess.run(cmd_run, capture_output=True, text=True)
+    if res.returncode != 0 and not dot_cov.exists():
+        sys.stderr.write(f"Coverage run failed: {res.stderr}\n")
+        return None
+    subprocess.run(
+        ["uv", "run", "coverage", "json", f"--data-file={dot_cov.as_posix()}", "-o", tmp_cov.as_posix()],
+        capture_output=True,
+        text=True,
+    )
+    if not tmp_cov.exists():
+        sys.stderr.write("Failed to generate coverage json\n")
+        return None
+    return json.loads(tmp_cov.read_text(encoding="utf-8"))
 
-        cmd_json = [
-            "uv",
-            "run",
-            "coverage",
-            "json",
-            f"--data-file={dot_cov.as_posix()}",
-            "-o",
-            tmp_cov.as_posix(),
-        ]
-        subprocess.run(cmd_json, capture_output=True, text=True)
-        if not tmp_cov.exists():
-            sys.stderr.write("Failed to generate coverage json\n")
-            return {}
 
-        data = json.loads(tmp_cov.read_text(encoding="utf-8"))
-
+def _extract_file_line_map(data: dict, target_file: Path) -> dict[int, bool]:
     files_cov = data.get("files", {})
-    resolved_key = None
     target_abs = target_file.resolve()
-
-    for k in files_cov:
-        if Path(k).resolve() == target_abs:
-            resolved_key = k
-            break
-
+    resolved_key = next((k for k in files_cov if Path(k).resolve() == target_abs), None)
     if not resolved_key:
         return {}
-
     file_info = files_cov[resolved_key]
-    line_map: dict[int, bool] = {}
-    for line in file_info.get("executed_lines", []):
-        line_map[line] = True
-    for line in file_info.get("missing_lines", []):
-        line_map[line] = False
+    line_map = {line: True for line in file_info.get("executed_lines", [])}
+    line_map.update({line: False for line in file_info.get("missing_lines", [])})
     return line_map
+
+
+def get_coverage_data(target_file: Path, cov_file: Path | None) -> dict[int, bool] | None:
+    """Return map of line_number -> is_executed, or None when no coverage data was collected."""
+    if cov_file and cov_file.exists():
+        data = json.loads(cov_file.read_text(encoding="utf-8"))
+        return _extract_file_line_map(data, target_file)
+    data = _collect_coverage_json(target_file)
+    return _extract_file_line_map(data, target_file) if data is not None else None
+
+
+def _compute_block_cov(block: ComplexityBlock, coverage_map: dict[int, bool] | None) -> float:
+    if coverage_map is None:
+        return 1.0
+    func_lines = [ln for ln in range(block.lineno, block.endline + 1) if ln in coverage_map]
+    if not func_lines:
+        return 0.0
+    covered_count = sum(1 for ln in func_lines if coverage_map[ln])
+    return covered_count / len(func_lines)
+
+
+def _in_line_range(lineno: int, line_range: tuple[int, int] | None) -> bool:
+    return line_range is None or (line_range[0] <= lineno <= line_range[1])
 
 
 def analyze_file(
@@ -151,39 +155,23 @@ def analyze_file(
     line_range: tuple[int, int] | None = None,
 ) -> dict:
     code = target_file.read_text(encoding="utf-8")
-    blocks = visit_complexity_blocks(code)
+    blocks = [b for b in visit_complexity_blocks(code) if _in_line_range(b.lineno, line_range)]
     coverage_map = get_coverage_data(target_file, cov_file)
 
     reports = []
-    violations = []
-    max_crap = 0.0
-
     for b in blocks:
-        if line_range is not None and not (line_range[0] <= b.lineno <= line_range[1]):
-            continue
-
-        func_lines = [ln for ln in range(b.lineno, b.endline + 1) if ln in coverage_map]
-        if func_lines:
-            covered_count = sum(1 for ln in func_lines if coverage_map[ln])
-            cov_ratio = covered_count / len(func_lines)
-        else:
-            cov_ratio = 0.0 if coverage_map else 1.0
-
-        crap = calculate_crap(b.complexity, cov_ratio)
-        max_crap = max(max_crap, crap)
-
-        item = {
+        cov_ratio = _compute_block_cov(b, coverage_map)
+        reports.append({
             "name": b.name,
             "line": b.lineno,
             "end_line": b.endline,
             "complexity": b.complexity,
             "coverage": round(cov_ratio * 100, 1),
-            "crap": crap,
-        }
-        reports.append(item)
-        if crap > threshold:
-            violations.append(item)
+            "crap": calculate_crap(b.complexity, cov_ratio),
+        })
 
+    violations = [item for item in reports if item["crap"] > threshold]
+    max_crap = max((item["crap"] for item in reports), default=0.0)
     return {
         "file": str(target_file),
         "passed": len(violations) == 0,
@@ -192,6 +180,21 @@ def analyze_file(
         "functions": reports,
         "violations": violations,
     }
+
+
+def _print_text_report(result: dict) -> None:
+    print(f"\nCRAP Analysis for {result['file']}:")
+    print(f"Status: {'PASS' if result['passed'] else 'FAIL'} (Threshold: {result['max_allowed_crap']})")
+    print(f"Max Found CRAP: {result['max_found_crap']}\n")
+    print(f"{'Function':<30} {'Line':<8} {'CC':<6} {'Coverage':<10} {'CRAP':<8}")
+    print("-" * 65)
+    for fn in result["functions"]:
+        mark = " (!)" if fn["crap"] > result["max_allowed_crap"] else ""
+        print(f"{fn['name']:<30} {fn['line']:<8} {fn['complexity']:<6} {fn['coverage']}%{'':<4} {fn['crap']}{mark}")
+    if result["violations"]:
+        print(f"\nFAIL: {len(result['violations'])} functions exceed CRAP threshold {result['max_allowed_crap']}:")
+        for v in result["violations"]:
+            print(f"  - {v['name']} (line {v['line']}): CC={v['complexity']}, Cov={v['coverage']}%, CRAP={v['crap']}")
 
 
 def main() -> None:
@@ -209,24 +212,10 @@ def main() -> None:
 
     line_range = (args.range[0], args.range[1]) if args.range else None
     result = analyze_file(args.file, args.cov_file, args.threshold, line_range=line_range)
-
     if args.json:
         print(json.dumps(result, indent=2))
     else:
-        print(f"\nCRAP Analysis for {result['file']}:")
-        print(f"Status: {'PASS' if result['passed'] else 'FAIL'} (Threshold: {result['max_allowed_crap']})")
-        print(f"Max Found CRAP: {result['max_found_crap']}\n")
-        print(f"{'Function':<30} {'Line':<8} {'CC':<6} {'Coverage':<10} {'CRAP':<8}")
-        print("-" * 65)
-        for fn in result["functions"]:
-            mark = " (!)" if fn["crap"] > result["max_allowed_crap"] else ""
-            print(f"{fn['name']:<30} {fn['line']:<8} {fn['complexity']:<6} {fn['coverage']}%{'':<4} {fn['crap']}{mark}")
-
-        if result["violations"]:
-            print(f"\nFAIL: {len(result['violations'])} functions exceed CRAP threshold {result['max_allowed_crap']}:")
-            for v in result["violations"]:
-                print(f"  - {v['name']} (line {v['line']}): CC={v['complexity']}, Cov={v['coverage']}%, CRAP={v['crap']}")
-
+        _print_text_report(result)
     sys.exit(0 if result["passed"] else 1)
 
 

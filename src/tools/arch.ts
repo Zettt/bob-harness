@@ -168,6 +168,8 @@ function loadArchitectureRules(projectRoot: string, rulesPath?: string): Resolve
 }
 
 function isProjectRootDir(absTarget: string): boolean {
+  const name = basename(absTarget);
+  if (name === "src" || name === "app") return false;
   return (
     existsSync(join(absTarget, "architecture_rules.json")) ||
     existsSync(join(absTarget, "package.json")) ||
