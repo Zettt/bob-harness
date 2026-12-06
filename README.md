@@ -1,211 +1,145 @@
 # Bob Harness
 
-A standalone AI agent skill pack and deterministic verification CLI implementing a 5-stage software engineering pipeline (`Specifier -> Coder -> Cleaner -> Hardener -> QA`).
+A single-skill AI engineering harness and deterministic verification CLI implementing Robert C. ("Uncle Bob") Martin's quality straightjacket for both **brownfield codebase audits** and **greenfield 5-stage story delivery**.
 
 ## Overview & Origin
 
-Bob Harness is a skill pack and deterministic verification CLI designed to produce maintainable, verified code from AI coding agents without bottlenecking on manual human code review.
+Bob Harness wraps fast AI coding agents in deterministic static and dynamic quality gates so developers do not bottleneck on manual line-by-line code review.
 
-It is inspired by Robert C. ("Uncle Bob") Martin's approach discussed with Matt Pocock in [LIVE: Uncle Bob on Software Fundamentals in the Age of AI](https://www.youtube.com/watch?v=zcLPGC-tvgk) (August 19, 2026), grounded in TDD (Red-Green-Refactor), Clean Architecture's Inward Dependency Rule, and strict separation of concerns:
+It is modeled after Robert C. ("Uncle Bob") Martin's discussion with Matt Pocock in [LIVE: Uncle Bob on Software Fundamentals in the Age of AI](https://www.youtube.com/watch?v=zcLPGC-tvgk) (August 19, 2026):
 
-- **Automated Straightjackets over Manual Review**: Because AI agents generate code faster than humans can review it, the harness enforces deterministic static and dynamic gates (Clean Architecture boundary checks, CRAP complexity/coverage limits, and AST mutation testing) instead of prompt-only guardrails.
-- **Ephemeral Agents ("Born, Do Task, Die")**: Each stage runs with a single responsibility and a clean context to prevent context contamination and lost-in-the-middle degradation.
-- **Agile Iteration over Plan-Maxing**: Small iterative stories with continuous verification and atomic stage commits replace heavy upfront specification loops.
+- **Automated Straightjackets over Manual Review**: Enforce deterministic checks—Clean Architecture inward dependency boundaries, coverage-weighted AST CRAP limits (`CRAP <= 8`), and AST token-span mutation testing—rather than piling long prose rules into prompts.
+- **Ephemeral Subagents ("Born, Do Task, Die")**: Dispatch each stage to a fresh subagent with minimal stage-focused instructions (`skills/bob-harness/references/`) so context trajectories never contaminate subsequent stages.
+- **Human Values, Not Human Disciplines**: Agents write production functions alongside unit tests without rigid line-by-line Red-first choreography, then face strict post-implementation verification gates.
 
-Because you've seen many of the same kinds of skill packs, here's a little story about how I use it in my own work:
+### Personal Usage: Brownfield Codebase Audits
 
-Often, for existing codebases, I realize that I've been going at this for too long already, and the agent produced a lot of code. No one ever checked it against objective criteria to measure "good software quality". This is when I run an *audit* using the bob-harness skill. I tell the agent to record the current state, and then use its tools to calculate the CRAP score, check for Clean Architecture violations. The agent then produces a report of what it found, and I can use that to decide whether to refactor, rewrite, or accept the code as-is. Often I can just tell it to clean up the mess, and it will improve the scores. This can take longer in large codebases, but it is worth the wait, especially because I'd rather run this step in those instances, before shipping anything.
+Often, on existing codebases where an agent has generated substantial code without objective quality checks, I invoke `/bob-harness` in **Audit & Remediate** mode. The agent records a read-only baseline snapshot (`.scratch/bob-audit/baseline-<rev>/BASELINE.md`) covering test coverage, CRAP scores, and Clean Architecture violations, then stops so I can decide whether to refactor, rewrite, or ship as-is. When I approve cleanup, isolated `Cleaner`, `Hardener`, and `QA` subagents bring the codebase into compliance.
 
-## Pipeline Stages & Deterministic Gates
+## Two Workflows
 
-```md
-[Story / Requirement]
-          │
-          ▼
-┌──────────────────┐
-│ 1. bob-specifier │  Failing unit & acceptance tests (RED)
-└─────────┬────────┘  Commit: [stage:specifier]
-          │
-          ▼
-┌──────────────────┐
-│   2. bob-coder   │  Minimal passing implementation (GREEN)
-└─────────┬────────┘  Commit: [stage:coder]
-          │
-          ▼
-┌──────────────────┐
-│  3. bob-cleaner  │  Clean Architecture layers & complexity refactor
-└─────────┬────────┘  Commit: [stage:cleaner]
-          │
-          ▼
-┌──────────────────┐
-│ 4. bob-hardener  │  CRAP <= 8 & 100% diff-scoped mutation kill rate
-└─────────┬────────┘  Commit: [stage:hardener]
-          │
-          ▼
-┌──────────────────┐
-│    5. bob-qa     │  Diff audit against spec & release gate signoff
-└─────────┬────────┘  Commit: [stage:qa]
-          │
-          ▼
-[Signed Manifest & Architecture Artifacts]
+### Workflow 1: Audit & Remediate (Existing Codebases)
+
+```text
+[Existing Codebase]
+         │
+         ▼
+┌─────────────────────┐
+│ 1. Baseline Audit   │  Read-only test + LCOV + CRAP + Architecture report
+└────────┬────────────┘  Output: .scratch/bob-audit/baseline-<rev>/BASELINE.md
+         │
+    [Human Triage]       Decide: remediate, rewrite, or accept
+         │
+         ▼
+┌─────────────────────┐
+│ 2. Cleaner Subagent │  0 Clean Architecture violations & all functions CRAP <= 8
+└────────┬────────────┘
+         ▼
+┌─────────────────────┐
+│ 3. Hardener Subagent│  Diff/hotspot AST mutation testing & pure UI controller extraction
+└────────┬────────────┘
+         ▼
+┌─────────────────────┐
+│ 4. QA Subagent      │  Full gate verification, standalone HTML graph & manifest.json
+└─────────────────────┘
 ```
 
-| Stage | Skill | Responsibility | Commit Tag | Deterministic Gate |
-| --- | --- | --- | --- | --- |
-| 1 | `bob-specifier` | Convert requirements into failing tests without touching `src/` | `[stage:specifier]` | `specs/<story-id>/acceptance.feature` and `qa_procedure.md` exist; tests fail as expected |
-| 2 | `bob-coder` | Write minimal production code without altering tests | `[stage:coder]` | `src/` implemented; test suite passes green |
-| 3 | `bob-cleaner` | Enforce Clean Architecture inward dependencies and decouple I/O | `[stage:cleaner]` | `check-arch` / `lint-imports` reports 0 violations; tests remain green |
-| 4 | `bob-hardener` | Eliminate hidden complexity and weak assertions | `[stage:hardener]` | All functions `CRAP <= 8`; 100% mutation kill rate on modified code |
-| 5 | `bob-qa` | Audit full git diff against requirements and sign off | `[stage:qa]` | All milestone commits present; all checks green; manifest signed |
+### Workflow 2: Full 5-Stage Gauntlet (New Stories)
+
+| Stage | Reference | Responsibility | Deterministic Gate |
+| --- | --- | --- | --- |
+| 1. Specifier | `references/specifier.md` | Author `specs/<story-id>/acceptance.feature` (Gherkin) and `qa_procedure.md` | Both spec artifacts exist; zero production files touched |
+| 2. Coder | `references/coder.md` | Write production code alongside unit tests | Test suite and typechecker pass green |
+| 3. Cleaner | `references/cleaner.md` | Enforce inward dependencies, isolate domain I/O, decompose `CRAP > 8` | `check-arch` reports 0 violations; `check-crap` reports `CRAP <= 8` |
+| 4. Hardener | `references/hardener.md` | Kill surviving mutants on modified code; account for equivalent mutants | Zero unaddressed `survived` or `no-coverage` mutants |
+| 5. QA | `references/qa.md` | Convert `qa_procedure.md` into an executable E2E script & sign off gates | E2E + unit tests, `check-arch`, and `check-crap` exit 0; `manifest.json` written |
 
 ## Prerequisites
 
-- **Git**: Required for stage branch creation, milestone commits, and diff-scoped mutation analysis.
-- **Bun**: Required for the TypeScript/JavaScript CLI, orchestrator, and test runner (`bun test`).
-- **Python + `uv`** (optional, for Python target repositories): Used with `templates/python/` (`import-linter`, `radon`, `coverage`, `grimp`, `pytest`).
-- **Archify CLI** (optional): Used by `view` and `check-arch --html` to render standalone interactive HTML architecture and delta diagrams. Resolved from `ARCHIFY_PATH`, `~/.agents/skills/archify/bin/archify.mjs`, `~/.skills-manager/skills/archify/bin/archify.mjs`, `~/.gemini/config/skills/archify/bin/archify.mjs`, local `node_modules`, or `PATH`.
+- **Bun**: Required for the TypeScript/JavaScript CLI and test suite (`bun test`).
+- **Git** (optional): Used when scoping `check-mutation` via `--diff` or `--base <ref>`.
+- **Python 3** (optional, for Python target repositories): `templates/python/` works out of the box with Python's standard-library `ast` module and optionally integrates with `uv`, `grimp`, `radon`, `coverage`, `import-linter`, and `pytest`.
+- **Archify** (optional): `bob-harness` includes a built-in zero-dependency standalone HTML architecture viewer. When the Archify skill or CLI is installed, `bob-harness` detects it at runtime and lets you pass `--archify` to export Archify IR for showcase or delta diagrams.
 
 ## Installation
 
-### 1. As an Agent Skill Pack
+### 1. Single Agent Skill (`/bob-harness`)
 
-The `skills/` directory contains six skills: the umbrella `bob-harness` skill and the five stage sub-skills (`bob-specifier`, `bob-coder`, `bob-cleaner`, `bob-hardener`, `bob-qa`).
+`bob-harness` ships as one user-invoked skill (`disable-model-invocation: true`) under `skills/bob-harness/`, keeping system prompt overhead at zero until invoked.
 
 **Via Skills Manager (`skills-manager-cli`):**
 
 ```bash
-# Install each skill from a local clone or GitHub tree URL
-for s in bob-harness bob-specifier bob-coder bob-cleaner bob-hardener bob-qa; do
-  skills-manager-cli skills install /path/to/bob-harness/skills/$s
-done
-
-# Deploy to your agents (e.g., claude_code, codex, antigravity, gemini_cli, opencode)
-for s in bob-harness bob-specifier bob-coder bob-cleaner bob-hardener bob-qa; do
-  skills-manager-cli skills deploy $s --agent claude_code --agent codex
-done
-```
-
-**Via `npx skills add`:**
-
-```bash
-npx skills add /path/to/bob-harness
+skills-manager-cli skills install /path/to/bob-harness/skills/bob-harness
+skills-manager-cli skills deploy bob-harness --agent antigravity --agent claude_code --agent codex
 ```
 
 **Manual copy:**
 
-Copy `skills/bob-*` into your agent's skills directory (for example `~/.claude/skills/`, `~/.codex/skills/`, `~/.gemini/config/skills/`, or `~/.agents/skills/`).
+Copy `skills/bob-harness/` (including `references/`) into `~/.claude/skills/`, `~/.codex/skills/`, `~/.gemini/config/skills/`, or `~/.agents/skills/`.
 
 ### 2. CLI Tooling (TypeScript / Bun)
 
 ```bash
-git clone <repo-url> bob-harness
+git clone https://github.com/Zettt/bob-harness.git
 cd bob-harness
 bun install
 bun link   # exposes `bob-harness` globally on PATH
 ```
 
-If you skip `bun link`, run commands via `bun run src/cli.ts <command>` from the repository root.
-
-### 3. Python Project Setup
-
-For Python repositories managed with `uv`, install the verification dependencies and copy the scripts from `templates/python/`:
+### 3. Python Project Templates
 
 ```bash
-uv add --dev import-linter radon coverage grimp pytest
 mkdir -p scripts/
 cp /path/to/bob-harness/templates/python/*.py scripts/
 ```
 
-See [templates/python/README.md](templates/python/README.md) for `.importlinter` configuration and script usage.
+See [templates/python/README.md](templates/python/README.md) for optional `uv` package setup (`import-linter`, `radon`, `coverage`, `grimp`, `pytest`).
 
-## Usage
-
-### Mode 1: Autonomous CLI Pipeline
-
-Run the 5-stage pipeline against a story in the current project directory:
+## CLI Commands
 
 ```bash
-# Execute the 5-stage pipeline on branch run/<story-id>
-bob-harness run --story <story-id>
+# Clean Architecture boundary & domain I/O check (supports src/, app/, and custom rules)
+bob-harness check-arch [dir] [--rules architecture_rules.json] [--html architecture.html] [--archify architecture.json]
 
-# Open the generated Archify architecture diagram in your browser
-bob-harness view --story <story-id>
+# Coverage-weighted TypeScript AST CRAP check (threshold <= 8)
+bob-harness check-crap [dir | --file <path>] --lcov .scratch/coverage/lcov.info [--threshold 8]
+bob-harness check-crap [dir] --coverage [--test-cmd "<cmd>"]
+
+# Single-site TypeScript AST mutation testing
+bob-harness check-mutation --file <path> [--test-cmd "bun test <test-file>"] [--diff | --base <ref> | --range <start> <end>] [--lcov .scratch/coverage/lcov.info]
+
+# Render and open standalone zero-dependency HTML architecture viewer
+bob-harness view [--story <id>] [--project <dir>] [--no-open]
 ```
 
-### Mode 2: Interactive Agent Skills
+## Repository Structure & Self-Verification
 
-Invoke the umbrella `bob-harness` skill or run individual stage skills sequentially in your coding agent:
-
-1. `bob-specifier` — author failing tests from the requirement.
-2. `bob-coder` — write minimal code to make tests pass.
-3. `bob-cleaner` — refactor into Clean Architecture layers.
-4. `bob-hardener` — audit CRAP scores and kill surviving mutants.
-5. `bob-qa` — audit the full diff and sign off the release.
-
-### Direct Verification Commands
-
-**TypeScript / Bun:**
-
-```bash
-# Verify Clean Architecture inward dependency boundaries (optionally export HTML)
-bob-harness check-arch [srcDir] [--html architecture.html]
-
-# Audit cyclomatic complexity and CRAP score (threshold <= 8)
-bob-harness check-crap [--file <path> | <srcDir>]
-
-# Run AST mutation testing on modified code (requires 100% kill rate)
-bob-harness check-mutation --file <path> [--diff] [--range <start> <end>]
-```
-
-**Python / `uv`:**
-
-```bash
-uv run lint-imports
-uv run python scripts/check_crap.py --file src/path/to/file.py
-uv run python scripts/run_mutation.py --file src/path/to/file.py --diff
-uv run python scripts/bob_gate.py --stage <specifier|coder|cleaner|hardener|qa> --story <story-id> --file src/path/to/file.py --diff
-uv run python scripts/export_arch_graph.py --package <your_package> --story <story-id>
-```
-
-## Artifacts & Output
-
-Pipeline runs write outputs under `.scratch/runs/<story-id>/` in the target project:
-
-- `manifest.json` — stage statuses, commit hashes, durations, and attempt counts.
-- `architecture-graph.json` — raw Clean Architecture dependency graph and violations.
-- `architecture.json` / `architecture.html` — Archify specification and standalone HTML viewer.
-- `architecture-delta.html` — visual comparison between post-Coder and post-Cleaner architecture.
-
-## Repository Structure & Development
-
-```
+```text
 bob-harness/
-├── package.json
-├── README.md
-├── skills/
-│   ├── bob-harness/SKILL.md     # Umbrella orchestrator skill
-│   ├── bob-specifier/SKILL.md   # Stage 1: Red tests
-│   ├── bob-coder/SKILL.md       # Stage 2: Green implementation
-│   ├── bob-cleaner/SKILL.md     # Stage 3: Clean Architecture refactor
-│   ├── bob-hardener/SKILL.md    # Stage 4: CRAP & mutation hardening
-│   └── bob-qa/SKILL.md          # Stage 5: Diff audit & release gate
+├── docs/specs/                      # Historical architecture & design specifications
+├── scripts/lint.ts                  # Repository syntax & suppression linter
+├── skills/bob-harness/
+│   ├── SKILL.md                     # User-invoked orchestrator skill
+│   └── references/                  # Disclosed per-stage & tool contract references
 ├── src/
-│   ├── cli.ts                   # CLI entrypoint
-│   ├── git.ts                   # Stage branch, milestone commit, rollback
-│   ├── index.ts                 # Public library exports
-│   ├── orchestrator.ts          # 5-stage pipeline engine
-│   ├── types.ts                 # Shared types
-│   ├── prompts/index.ts         # Stage prompt assembly
+│   ├── cli.ts                       # CLI entrypoint
+│   ├── git.ts                       # Programmatic Git helper
+│   ├── index.ts                     # Public library exports
+│   ├── orchestrator.ts              # Programmatic pipeline orchestrator
+│   ├── types.ts                     # Shared TypeScript interfaces
+│   ├── prompts/index.ts             # Programmatic stage prompt templates
 │   └── tools/
-│       ├── arch.ts              # Clean Architecture checker & Archify integration
-│       ├── crap.ts              # AST cyclomatic complexity & CRAP analyzer
-│       └── mutation.ts          # Diff-scoped AST mutation testing engine
-├── templates/python/            # Native Python (uv) verification scripts
-└── test/                        # Bun unit & integration tests
+│       ├── arch.ts                  # AST import resolver, boundary checker & Archify IR exporter
+│       ├── crap.ts                  # TypeScript AST complexity & LCOV CRAP analyzer
+│       ├── mutation.ts              # AST token-span mutation engine
+│       └── viewer.ts                # Zero-dependency standalone HTML viewer & Archify detector
+├── templates/python/                # Python verification scripts (stdlib ast + optional grimp/radon)
+└── test/                            # Sandbox-deterministic unit & CLI test suites
 ```
 
-Run the test suite:
+Run the full self-verification gate (`typecheck`, `lint`, `test`, `check:arch`, and coverage-weighted `check:crap`):
 
 ```bash
-bun test
+bun run check
 ```

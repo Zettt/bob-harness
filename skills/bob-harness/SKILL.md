@@ -1,86 +1,35 @@
 ---
 name: bob-harness
-description: Umbrella engineering harness orchestrating Uncle Bob Martin's 5-stage software pipeline (Specifier -> Coder -> Cleaner -> Hardener -> QA) with deterministic verification.
+description: "Run Uncle Bob's 5-stage engineering gauntlet on a new story or audit and remediate an existing codebase via isolated subagents and deterministic quality gates."
+disable-model-invocation: true
 ---
 
-# Bob Harness Orchestrator
+# Bob Harness
 
-This skill orchestrates Uncle Bob Martin's 5-agent software engineering harness. It enforces ephemeral agent lifecycles ("born, do task, die") to avoid context pollution, relying on deterministic tooling (AST cyclomatic complexity, test coverage, CRAP score <= 8, mutation testing with 100% kill rate, and Clean Architecture boundary verification) rather than prompt steering.
+Coordinate ephemeral single-purpose subagents (`born, do task, die`) backed by deterministic verification gates: Clean Architecture inward dependencies, CRAP `<= 8`, AST mutation testing, and executable QA verification.
 
-## Architecture
+## Select Workflow
 
-The harness coordinates 5 sequential stages, each checkpointed with atomic git commits:
+Choose the mode matching the user's request:
 
-```
-[Story / Requirement]
-          │
-          ▼
-┌──────────────────┐
-│ 1. bob-specifier │  --> Writes failing specifications / unit & acceptance tests (RED)
-└─────────┬────────┘      Commit: [stage:specifier]
-          │
-          ▼
-┌──────────────────┐
-│   2. bob-coder   │  --> Writes minimal passing code (GREEN)
-└─────────┬────────┘      Commit: [stage:coder]
-          │
-          ▼
-┌──────────────────┐
-│  3. bob-cleaner  │  --> Enforces Clean Architecture & reduces cyclomatic complexity
-└─────────┬────────┘      Commit: [stage:cleaner]
-          │
-          ▼
-┌──────────────────┐
-│ 4. bob-hardener  │  --> CRAP <= 8 & 100% mutation test kill rate
-└─────────┬────────┘      Commit: [stage:hardener]
-          │
-          ▼
-┌──────────────────┐
-│    5. bob-qa     │  --> Semantic review, diff audit & final release gate
-└─────────┬────────┘      Commit: [stage:qa]
-          │
-          ▼
-[Signed Manifest & Verified Code]
-```
+- **Existing codebase / quality check / cleanup** -> run **Audit & Remediate**.
+- **New feature or user story** -> run **Full 5-Stage Gauntlet**.
 
-## Two Modes of Execution
+Pass each subagent two references: its single stage file below and [`references/tools.md`](references/tools.md). Start a fresh subagent per stage so implementation context trajectories stay isolated; if the host environment lacks subagents, execute one stage per session. Git checkpoints remain optional and require user approval.
 
-### Mode 1: Fully Autonomous Pipeline (CLI Engine)
-Run the automated pipeline engine via the harness CLI. Each stage runs in an isolated sub-process with independent context:
+## Mode 1: Audit & Remediate (Existing Codebases)
 
-```bash
-# Run the complete 5-stage pipeline for a given story (or `bun run src/cli.ts ...`)
-bob-harness run --story <story-id>
+1. **Baseline Audit** — follow [`references/audit.md`](references/audit.md) in read-only mode. Measure test coverage, CRAP scores, and Clean Architecture boundaries, write `.scratch/bob-audit/baseline-<rev>/BASELINE.md`, and **stop** so the user can triage (remediate, rewrite, or accept).
+2. **Cleaner** (on user approval) — dispatch a fresh subagent with [`references/cleaner.md`](references/cleaner.md) and [`references/tools.md`](references/tools.md) to eliminate architecture violations and bring every targeted function to `CRAP <= 8`.
+3. **Hardener** — dispatch a fresh subagent with [`references/hardener.md`](references/hardener.md) and [`references/tools.md`](references/tools.md) to kill surviving mutants on modified or risky code.
+4. **QA** — dispatch a fresh subagent with [`references/qa.md`](references/qa.md) and [`references/tools.md`](references/tools.md) to verify all deterministic gates and write the run manifest.
 
-# Inspect results in the interactive Archify architecture visualizer
-bob-harness view --story <story-id>
-```
+## Mode 2: Full 5-Stage Gauntlet (New Stories)
 
-The CLI manages isolated branch creation (`run/<story-id>`), commits stage milestones, runs deterministic tools, and generates a `manifest.json` report along with self-contained Archify architecture artifacts (`architecture.html` and `architecture-delta.html`).
+Dispatch five sequential fresh subagents, handing artifact paths forward at each boundary:
 
-### Mode 2: Interactive Staged Execution
-If guiding the development process interactively, invoke each sub-skill sequentially:
-
-1. `bob-specifier`: Formulate tests from requirements without touching production code.
-2. `bob-coder`: Implement minimal production logic until test suite passes green.
-3. `bob-cleaner`: Reorganize modules along Clean Architecture layers using `bun run src/cli.ts check-arch` and reduce complexity.
-4. `bob-hardener`: Audit CRAP scores with `check-crap` and eliminate survived mutants with `check-mutation`.
-5. `bob-qa`: Review the complete diff and sign off the release manifest.
-
-## Direct Tool Commands
-
-### TypeScript / Bun Tooling
-Execute using `bob-harness` (when linked via `bun link`) or `bun run src/cli.ts` from the harness repository:
-- **Architecture Check**: `bob-harness check-arch [srcDir] [--html <out.html>]`
-- **CRAP Audit**: `bob-harness check-crap [--file <path> | <srcDir>]`
-- **Mutation Testing (100% Kill Rate)**: `bob-harness check-mutation --file <path> [--diff] [--range <start> <end>]`
-- **Archify Architecture Viewer**: `bob-harness view [--story <id>]`
-
-### Python Native Tooling (`templates/python/`)
-For Python projects (`uv`), copy scripts from `templates/python/` into the target project's `scripts/` directory:
-- **Dev Dependencies**: `uv add --dev import-linter radon coverage grimp pytest`
-- **Clean Architecture Boundary Check**: `uv run lint-imports` (configured via `.importlinter`)
-- **CRAP Audit (CC^2 * (1 - cov)^3 + CC <= 8.0)**: `uv run python scripts/check_crap.py --file <path>`
-- **Diff-Scoped Mutation Testing (100% Kill Rate)**: `uv run python scripts/run_mutation.py --file <path> [--diff] [--range <start> <end>]`
-- **Stage Gate Auditor & Manifest Generator**: `uv run python scripts/bob_gate.py --stage <stage> --story <id> [--file <path>] [--diff]`
-- **Visualizer Graph Exporter**: `uv run python scripts/export_arch_graph.py --package <name> --story <id>`
+1. **Specifier** ([`references/specifier.md`](references/specifier.md)) — write `specs/<story-id>/acceptance.feature` (Gherkin) and `specs/<story-id>/qa_procedure.md` (human-perspective system steps).
+2. **Coder** ([`references/coder.md`](references/coder.md)) — write production code alongside unit tests until unit tests and Gherkin scenarios pass green.
+3. **Cleaner** ([`references/cleaner.md`](references/cleaner.md)) — enforce Clean Architecture inward dependencies, isolate domain I/O, and refactor functions to `CRAP <= 8`.
+4. **Hardener** ([`references/hardener.md`](references/hardener.md)) — run diff-scoped AST mutation testing and add assertions to kill surviving mutants.
+5. **QA** ([`references/qa.md`](references/qa.md)) — translate `qa_procedure.md` into an executable system/E2E verification script, run all deterministic gates, and write `.scratch/runs/<story-id>/manifest.json`.
