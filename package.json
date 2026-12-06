@@ -16,11 +16,16 @@
     "bob-harness"
   ],
   "scripts": {
+    "typecheck": "tsc --noEmit",
+    "lint": "bun run scripts/lint.ts",
     "test": "bun test",
     "start": "bun run src/cli.ts",
-    "check:arch": "bun run src/cli.ts check-arch"
+    "check:arch": "bun run src/cli.ts check-arch src",
+    "check:crap": "bun test --coverage --coverage-reporter=lcov --coverage-dir=.scratch/coverage && bun run src/cli.ts check-crap src --lcov .scratch/coverage/lcov.info",
+    "check": "bun run typecheck && bun run lint && bun test && bun run check:arch && bun run check:crap"
   },
   "devDependencies": {
-    "@types/bun": "latest"
+    "@types/bun": "latest",
+    "typescript": "^5.8.0"
   }
 }

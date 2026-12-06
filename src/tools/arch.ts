@@ -11,6 +11,8 @@ import type {
   ArchifyConnection,
 } from "../types";
 
+export type { ArchitectureReport };
+
 export interface ParsedImport {
   specifier: string;
   line: number;
