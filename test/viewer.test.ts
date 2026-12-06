@@ -1,79 +1,89 @@
-import { describe, it, expect, afterAll } from "bun:test";
-import { renderArchifyHtml, compareArchifyHtml, exportToArchifySpec, type ArchitectureReport } from "../src/tools/arch";
+import { describe, it, expect, beforeEach, afterEach } from "bun:test";
+import {
+  renderStandaloneArchitectureHtml,
+  detectArchifyInstallation,
+} from "../src/tools/viewer";
+import type { ArchitectureReport } from "../src/types";
 import { mkdtempSync, rmSync, writeFileSync, mkdirSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { tmpdir } from "node:os";
 
-describe("Archify Architecture Delivery & Delta", () => {
-  const scratchDir = join(process.cwd(), ".scratch");
-  mkdirSync(scratchDir, { recursive: true });
-  const projectDir = mkdtempSync(join(scratchDir, "test-delivery-"));
-  const runsDir = join(projectDir, ".scratch", "runs", "test-story");
-  mkdirSync(runsDir, { recursive: true });
+describe("Standalone HTML Architecture Viewer & Optional Archify Probe", () => {
+  let workDir: string;
 
-  afterAll(() => {
-    rmSync(projectDir, { recursive: true, force: true });
+  beforeEach(() => {
+    workDir = mkdtempSync(join(tmpdir(), "bob-test-viewer-"));
   });
 
-  it("compiles standalone self-contained architecture.html from report spec", () => {
-    const mockReport: ArchitectureReport = {
-      passed: true,
-      violations: [],
+  afterEach(() => {
+    rmSync(workDir, { recursive: true, force: true });
+  });
+
+  it("renders a zero-dependency standalone HTML artifact with SVG diagram, layers, source paths, and violations", () => {
+    const report: ArchitectureReport = {
+      passed: false,
+      violations: [
+        {
+          from: "src/domain/user.ts",
+          to: "src/adapters/db.ts",
+          rule: "Domain layer cannot import outer layers",
+          line: 1,
+        },
+      ],
       graph: {
         nodes: [
           { id: "src/domain/user.ts", name: "user.ts", layer: "domain", path: "src/domain/user.ts" },
           { id: "src/adapters/db.ts", name: "db.ts", layer: "adapters", path: "src/adapters/db.ts" },
         ],
         edges: [
-          { from: "src/adapters/db.ts", to: "src/domain/user.ts", isViolation: false },
+          {
+            from: "src/domain/user.ts",
+            to: "src/adapters/db.ts",
+            isViolation: true,
+            ruleViolated: "Domain layer cannot import outer layers",
+          },
         ],
       },
     };
 
-    const spec = exportToArchifySpec(mockReport, "Uncle Bob Architecture Viewer");
-    const htmlPath = join(runsDir, "architecture.html");
+    const htmlPath = join(workDir, "runs", "s1", "architecture.html");
+    const res = renderStandaloneArchitectureHtml(report, htmlPath, { title: "Billing Architecture" });
 
-    const res = renderArchifyHtml(spec, htmlPath);
     expect(res.success).toBe(true);
     expect(existsSync(htmlPath)).toBe(true);
 
-    const htmlContent = readFileSync(htmlPath, "utf-8");
-    expect(htmlContent).toContain("Uncle Bob Architecture Viewer");
-    expect(htmlContent).toContain("<svg");
+    const html = readFileSync(htmlPath, "utf-8");
+    expect(html).toContain("<!DOCTYPE html>");
+    expect(html).toContain("Billing Architecture");
+    expect(html).toContain("<svg");
+    expect(html).toContain("src/domain/user.ts");
+    expect(html).toContain("src/adapters/db.ts");
+    expect(html).toContain("Domain layer cannot import outer layers");
+    expect(html).not.toContain("https://cdn.");
   });
 
-  it("generates architecture delta comparison between two states without HTTP server", () => {
-    const baseSpec = {
-      schema_version: 1,
-      diagram_type: "architecture",
-      meta: { title: "Base Arch", output: "base.html", quality_profile: "standard" },
-      components: [
-        { id: "comp_a", type: "backend", label: "A", pos: [100, 100], size: [140, 50] },
-      ],
-      connections: [],
-    };
-    const headSpec = {
-      schema_version: 1,
-      diagram_type: "architecture",
-      meta: { title: "Head Arch", output: "head.html", quality_profile: "standard" },
-      components: [
-        { id: "comp_a", type: "backend", label: "A", pos: [100, 100], size: [140, 50] },
-        { id: "comp_b", type: "backend", label: "B", pos: [300, 100], size: [140, 50] },
-      ],
-      connections: [
-        { id: "conn_a_b", from: "comp_a", to: "comp_b", label: "calls" },
-      ],
-    };
-    const basePath = join(runsDir, "base.json");
-    const headPath = join(runsDir, "head.json");
-    const deltaPath = join(runsDir, "delta.html");
-    writeFileSync(basePath, JSON.stringify(baseSpec));
-    writeFileSync(headPath, JSON.stringify(headSpec));
+  it("detects Archify presence and absence deterministically via injected candidate paths", () => {
+    const absent = detectArchifyInstallation({
+      envPath: undefined,
+      candidatePaths: [join(workDir, "missing", "archify.mjs")],
+      checkPathCmd: () => false,
+    });
+    expect(absent.installed).toBe(false);
+    expect(absent.message).toContain("optional dependency");
 
-    const res = compareArchifyHtml(basePath, headPath, deltaPath);
-    expect(res.success).toBe(true);
-    expect(existsSync(deltaPath)).toBe(true);
+    const mockBinDir = join(workDir, "mock-archify");
+    mkdirSync(mockBinDir, { recursive: true });
+    const mockBin = join(mockBinDir, "archify.mjs");
+    writeFileSync(mockBin, "// mock archify");
 
-    const deltaContent = readFileSync(deltaPath, "utf-8");
-    expect(deltaContent).toContain("<svg");
+    const present = detectArchifyInstallation({
+      envPath: undefined,
+      candidatePaths: [mockBin],
+      checkPathCmd: () => false,
+    });
+    expect(present.installed).toBe(true);
+    expect(present.location).toBe(mockBin);
+    expect(present.message).toContain("Archify detected");
+    expect(present.message).toContain("optional");
   });
 });

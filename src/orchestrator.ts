@@ -5,8 +5,7 @@ import { assembleStagePrompt } from "./prompts";
 import {
   checkArchitecture,
   exportToArchifySpec,
-  renderArchifyHtml,
-  compareArchifyHtml,
+  renderStandaloneArchitectureHtml,
 } from "./tools/arch";
 import type { StageName, StageResult, RunManifest } from "./types";
 
@@ -217,18 +216,12 @@ export class Orchestrator {
     const arch = checkArchitecture(this.projectDir);
     writeFileSync(join(runDir, "architecture-graph.json"), JSON.stringify(arch, null, 2));
 
-    // 3. Write Archify architecture specification & deliver HTML
-    const archifySpec = exportToArchifySpec(arch, `Uncle Bob Architecture Viewer - ${storyId}`);
+    // 3. Write optional Archify specification & deliver standalone built-in HTML
+    const archifySpec = exportToArchifySpec(arch, `Architecture Viewer - ${storyId}`);
     const archJsonPath = join(runDir, "architecture.json");
     writeFileSync(archJsonPath, JSON.stringify(archifySpec, null, 2));
 
     const archHtmlPath = join(runDir, "architecture.html");
-    renderArchifyHtml(archJsonPath, archHtmlPath);
-
-    // 4. Generate Architecture Delta if coder snapshot exists
-    const coderArchPath = join(runDir, "coder-arch.json");
-    if (existsSync(coderArchPath)) {
-      compareArchifyHtml(coderArchPath, archJsonPath, join(runDir, "architecture-delta.html"));
-    }
+    renderStandaloneArchitectureHtml(arch, archHtmlPath, { title: `Architecture Viewer - ${storyId}` });
   }
 }

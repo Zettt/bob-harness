@@ -14,6 +14,7 @@ import type {
   ArchifyConnection,
 } from "../types";
 
+export { renderStandaloneArchitectureHtml, detectArchifyInstallation } from "./viewer";
 export type { ArchitectureReport, ArchitectureLayer, ArchitectureRulesConfig };
 
 export interface ParsedImport {

@@ -1,10 +1,15 @@
 #!/usr/bin/env bun
-import { checkArchitecture, exportToArchifySpec, renderArchifyHtml } from "./tools/arch";
+import {
+  checkArchitecture,
+  exportToArchifySpec,
+  renderStandaloneArchitectureHtml,
+  detectArchifyInstallation,
+} from "./tools/arch";
 import { analyzeFileCrap, parseLcov, type LcovCoverageData } from "./tools/crap";
 import { evaluateFileMutation } from "./tools/mutation";
 import { execSync } from "node:child_process";
-import { join } from "node:path";
-import { existsSync, statSync, readdirSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { existsSync, statSync, readdirSync, readFileSync, mkdirSync, writeFileSync } from "node:fs";
 
 const HELP_TEXT = `Bob Harness Deterministic Verification CLI
 
@@ -53,24 +58,55 @@ function openFileInBrowser(htmlPath: string): void {
   }
 }
 
+function loadOrScanReport(projectDir: string, graphJsonPath: string) {
+  if (existsSync(graphJsonPath)) {
+    return JSON.parse(readFileSync(graphJsonPath, "utf-8"));
+  }
+  return checkArchitecture(projectDir);
+}
+
 function handleView(args: string[]): number {
   const storyId = getFlagValue(args, "--story") ?? "story-01";
   const projectDir = getFlagValue(args, "--project") ?? process.cwd();
   const runsDir = join(projectDir, ".scratch", "runs", storyId);
   const htmlPath = join(runsDir, "architecture.html");
-  const jsonPath = join(runsDir, "architecture.json");
+  const graphJsonPath = join(runsDir, "architecture-graph.json");
 
   if (!existsSync(htmlPath)) {
-    if (!existsSync(jsonPath)) {
-      console.error(`Error: No architecture artifact found for story: ${storyId}`);
+    const report = loadOrScanReport(projectDir, graphJsonPath);
+    if (report.zeroModulesScanned) {
+      console.error(`Error: Zero source modules found in ${projectDir} for story '${storyId}'.`);
       return 1;
     }
-    renderArchifyHtml(jsonPath, htmlPath);
+    renderStandaloneArchitectureHtml(report, htmlPath, { title: `Architecture - ${storyId}` });
   }
 
-  console.log(`Opening Architecture diagram: ${htmlPath}`);
-  openFileInBrowser(htmlPath);
+  console.log(`Architecture diagram ready: ${htmlPath}`);
+  console.log(detectArchifyInstallation().message);
+  if (!args.includes("--no-open")) {
+    openFileInBrowser(htmlPath);
+  }
   return 0;
+}
+
+function exportCheckArchArtifacts(args: string[], report: ReturnType<typeof checkArchitecture>): void {
+  let printedArchifyNote = false;
+  if (args.includes("--html")) {
+    const outHtml = getFlagValue(args, "--html") ?? "architecture.html";
+    renderStandaloneArchitectureHtml(report, outHtml, { title: "Clean Architecture Verification" });
+    console.log(`Exported standalone HTML diagram to: ${outHtml}`);
+    console.log(detectArchifyInstallation().message);
+    printedArchifyNote = true;
+  }
+  if (args.includes("--archify")) {
+    const rawOut = getFlagValue(args, "--archify");
+    const outJson = rawOut && !rawOut.startsWith("--") ? rawOut : "architecture.json";
+    const spec = exportToArchifySpec(report, { title: "Clean Architecture Verification", includeSources: true });
+    mkdirSync(dirname(outJson), { recursive: true });
+    writeFileSync(outJson, JSON.stringify(spec, null, 2), "utf-8");
+    console.log(`Exported Archify IR specification to: ${outJson}`);
+    if (!printedArchifyNote) console.log(detectArchifyInstallation().message);
+  }
 }
 
 function handleCheckArch(args: string[]): number {
@@ -84,12 +120,7 @@ function handleCheckArch(args: string[]): number {
     return 1;
   }
 
-  if (args.includes("--html")) {
-    const outHtml = getFlagValue(args, "--html") ?? "architecture.html";
-    const spec = exportToArchifySpec(report, "Clean Architecture Verification");
-    const res = renderArchifyHtml(spec, outHtml);
-    if (res.success) console.log(`Exported HTML diagram to: ${outHtml}`);
-  }
+  exportCheckArchArtifacts(args, report);
 
   if (report.passed) {
     console.log(`PASS: Zero architectural violations detected across ${report.graph.nodes.length} modules.`);

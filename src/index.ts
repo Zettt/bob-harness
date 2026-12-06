@@ -3,5 +3,6 @@ export * from "./git";
 export * from "./prompts";
 export * from "./tools/crap";
 export * from "./tools/arch";
+export * from "./tools/viewer";
 export * from "./tools/mutation";
 export * from "./orchestrator";

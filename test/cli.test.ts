@@ -119,4 +119,25 @@ describe("CLI Surface & Guardrails", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it("check-arch --html, --archify, and view --no-open render standalone HTML and emit optional Archify notice", () => {
+    const dir = mkdtempSync(join(tmpdir(), "bob-cli-viewer-"));
+    try {
+      mkdirSync(join(dir, "src", "domain"), { recursive: true });
+      writeFileSync(join(dir, "src", "domain", "account.ts"), "export interface Account { id: string; }\n");
+
+      const htmlOut = join(dir, "arch.html");
+      const archifyOut = join(dir, "arch.json");
+      const res = runCli(["check-arch", dir, "--html", htmlOut, "--archify", archifyOut], dir);
+      expect(res.status).toBe(0);
+      expect(res.stdout).toContain("Archify");
+      expect(res.stdout).toContain("optional");
+
+      const viewRes = runCli(["view", "--project", dir, "--story", "demo", "--no-open"], dir);
+      expect(viewRes.status).toBe(0);
+      expect(viewRes.stdout).toContain("Archify");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });
