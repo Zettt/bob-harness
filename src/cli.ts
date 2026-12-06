@@ -76,7 +76,13 @@ function handleView(args: string[]): number {
 function handleCheckArch(args: string[]): number {
   console.log("Running Clean Architecture Boundary Checker...");
   const positional = args[1] && !args[1].startsWith("--") ? args[1] : process.cwd();
-  const report = checkArchitecture(positional);
+  const rulesPath = getFlagValue(args, "--rules");
+  const report = checkArchitecture(positional, { rulesPath });
+
+  if (report.zeroModulesScanned) {
+    console.error(`FAIL: Zero source modules found in ${positional}.`);
+    return 1;
+  }
 
   if (args.includes("--html")) {
     const outHtml = getFlagValue(args, "--html") ?? "architecture.html";

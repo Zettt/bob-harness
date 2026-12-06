@@ -1,5 +1,7 @@
 import { describe, it, expect } from "bun:test";
 import { spawnSync } from "node:child_process";
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Orchestrator } from "../src/index";
 
@@ -36,5 +38,23 @@ describe("CLI Surface & Guardrails", () => {
 
   it("preserves programmatic Orchestrator export in public library API", () => {
     expect(typeof Orchestrator).toBe("function");
+  });
+
+  it("check-arch exits non-zero when zero source modules exist and succeeds when passed src/ directly", () => {
+    const dir = mkdtempSync(join(tmpdir(), "bob-cli-arch-"));
+    try {
+      const emptyRes = runCli(["check-arch", dir]);
+      expect(emptyRes.status).toBe(1);
+      expect(emptyRes.stderr).toContain("Zero source modules");
+
+      mkdirSync(join(dir, "src", "domain"), { recursive: true });
+      writeFileSync(join(dir, "src", "domain", "item.ts"), "export interface Item { id: string; }");
+
+      const srcRes = runCli(["check-arch", join(dir, "src")]);
+      expect(srcRes.status).toBe(0);
+      expect(srcRes.stdout).toContain("across 1 modules");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

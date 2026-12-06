@@ -63,10 +63,26 @@ export interface MutationReport {
   survivors: Mutant[];
 }
 
+export type ArchitectureLayer =
+  | "domain"
+  | "usecases"
+  | "adapters"
+  | "browser"
+  | "server"
+  | "infrastructure"
+  | "other";
+
+export interface ArchitectureRulesConfig {
+  sourceDirs?: string[];
+  layers?: Partial<Record<Exclude<ArchitectureLayer, "other">, string[]>>;
+  allowedImports?: Partial<Record<ArchitectureLayer, ArchitectureLayer[]>>;
+  forbiddenDomainPackages?: string[];
+}
+
 export interface ArchitectureNode {
   id: string;
   name: string;
-  layer: "domain" | "usecases" | "adapters" | "infrastructure" | "other";
+  layer: ArchitectureLayer;
   path: string;
 }
 
@@ -79,6 +95,7 @@ export interface ArchitectureEdge {
 
 export interface ArchitectureReport {
   passed: boolean;
+  zeroModulesScanned?: boolean;
   violations: Array<{
     from: string;
     to: string;

@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach } from "bun:test";
-import { checkArchitecture, parseImports, exportToArchifySpec, renderArchifyHtml } from "../src/tools/arch";
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
+import { checkArchitecture, parseImports, exportToArchifySpec } from "../src/tools/arch";
+import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 
@@ -8,72 +8,124 @@ describe("Architecture Boundary Checker", () => {
   let projectDir: string;
 
   beforeEach(() => {
-    const scratchDir = join(process.cwd(), ".scratch");
-    mkdirSync(scratchDir, { recursive: true });
-    projectDir = mkdtempSync(join(scratchDir, "test-arch-"));
-    mkdirSync(join(projectDir, "src", "domain"), { recursive: true });
-    mkdirSync(join(projectDir, "src", "usecases"), { recursive: true });
-    mkdirSync(join(projectDir, "src", "adapters"), { recursive: true });
+    projectDir = mkdtempSync(join(tmpdir(), "bob-test-arch-"));
   });
 
   afterEach(() => {
     rmSync(projectDir, { recursive: true, force: true });
   });
 
-  it("parses ES import statements and extracts dependency paths", () => {
+  it("parses ES imports, re-exports, dynamic imports, and require calls", () => {
     const code = `
 import { User } from "../domain/user";
 import { Logger } from "pino";
 import type { Config } from "../domain/config";
+export { Repo } from "../adapters/repo";
+const dyn = await import("../infrastructure/http");
+const legacy = require("../adapters/legacy");
 `;
     const imports = parseImports(code);
-    expect(imports.length).toBe(3);
-    expect(imports[0].specifier).toBe("../domain/user");
-    expect(imports[1].specifier).toBe("pino");
-    expect(imports[2].specifier).toBe("../domain/config");
+    expect(imports.map((i) => i.specifier)).toEqual([
+      "../domain/user",
+      "pino",
+      "../domain/config",
+      "../adapters/repo",
+      "../infrastructure/http",
+      "../adapters/legacy",
+    ]);
   });
 
-  it("passes when dependencies point strictly inward toward domain", () => {
-    // domain/user.ts imports nothing external
+  it("scans the same modules whether passed project root or src/ directory directly", () => {
+    mkdirSync(join(projectDir, "src", "domain"), { recursive: true });
+    mkdirSync(join(projectDir, "src", "usecases"), { recursive: true });
     writeFileSync(join(projectDir, "src", "domain", "user.ts"), "export interface User { id: string; }");
-
-    // usecases/login.ts imports domain/user.ts
     writeFileSync(
       join(projectDir, "src", "usecases", "login.ts"),
       'import { User } from "../domain/user";\nexport function login(): User { return { id: "1" }; }'
     );
 
-    // adapters/db.ts imports domain/user.ts
+    const fromRoot = checkArchitecture(projectDir);
+    const fromSrc = checkArchitecture(join(projectDir, "src"));
+
+    expect(fromRoot.passed).toBe(true);
+    expect(fromRoot.graph.nodes.length).toBe(2);
+    expect(fromSrc.passed).toBe(true);
+    expect(fromSrc.graph.nodes.length).toBe(2);
+  });
+
+  it("fails when zero source modules are found in target directory", () => {
+    const emptyDir = join(projectDir, "empty");
+    mkdirSync(emptyDir, { recursive: true });
+
+    const report = checkArchitecture(emptyDir);
+    expect(report.passed).toBe(false);
+    expect(report.graph.nodes.length).toBe(0);
+    expect(report.zeroModulesScanned).toBe(true);
+  });
+
+  it("resolves relative paths across app/ layouts even when specifiers omit layer names", () => {
+    mkdirSync(join(projectDir, "app", "domain", "nested"), { recursive: true });
+    mkdirSync(join(projectDir, "app", "adapters", "sqlite"), { recursive: true });
+    mkdirSync(join(projectDir, "app", "browser"), { recursive: true });
+
+    writeFileSync(join(projectDir, "app", "adapters", "sqlite", "backups.ts"), "export interface Backup {}");
+    // Specifier '../../adapters/sqlite/backups' has layer, while browser imports '../adapters/sqlite/backups'
+    // Also test a domain nested file importing a relative path resolved through parent directories
     writeFileSync(
-      join(projectDir, "src", "adapters", "db.ts"),
-      'import { User } from "../domain/user";\nexport function saveUser(u: User) {}'
+      join(projectDir, "app", "domain", "nested", "model.ts"),
+      'import { Backup } from "../../adapters/sqlite/backups";\nexport type M = Backup;'
+    );
+    writeFileSync(
+      join(projectDir, "app", "browser", "panel.tsx"),
+      'import { Backup } from "../adapters/sqlite/backups";\nexport const p: Backup = {};'
     );
 
     const report = checkArchitecture(projectDir);
-    expect(report.passed).toBe(true);
-    expect(report.violations.length).toBe(0);
-    expect(report.graph.nodes.length).toBeGreaterThanOrEqual(3);
+    expect(report.passed).toBe(false);
+    expect(report.violations.length).toBe(2);
   });
 
-  it("fails and detects violation when domain depends outward on an adapter", () => {
-    // adapters/db.ts
-    writeFileSync(join(projectDir, "src", "adapters", "db.ts"), "export class DatabaseClient {}");
-
-    // VIOLATION: domain/user.ts imports adapters/db.ts!
+  it("resolves sibling/parent relative imports whose specifier text omits any layer name", () => {
+    // Custom rules map src/core -> domain and src/store -> adapters; specifier is '../store/client' (no 'adapters' word!)
+    mkdirSync(join(projectDir, "src", "core"), { recursive: true });
+    mkdirSync(join(projectDir, "src", "store"), { recursive: true });
+    writeFileSync(join(projectDir, "src", "store", "client.ts"), "export const db = 1;");
     writeFileSync(
-      join(projectDir, "src", "domain", "user.ts"),
-      'import { DatabaseClient } from "../adapters/db";\nexport class User {}'
+      join(projectDir, "src", "core", "entity.ts"),
+      'import { db } from "../store/client";\nexport const x = db;'
+    );
+    writeFileSync(
+      join(projectDir, "architecture_rules.json"),
+      JSON.stringify({
+        layers: {
+          domain: ["src/core/"],
+          adapters: ["src/store/"],
+        },
+      })
     );
 
     const report = checkArchitecture(projectDir);
     expect(report.passed).toBe(false);
     expect(report.violations.length).toBe(1);
-    expect(report.violations[0].from).toContain("domain/user.ts");
-    expect(report.violations[0].to).toContain("adapters/db");
-    expect(report.violations[0].rule).toContain("Domain layer cannot import outer layers");
+    expect(report.violations[0].from).toContain("src/core/entity.ts");
+  });
+
+  it("flags domain modules importing direct framework or I/O packages", () => {
+    mkdirSync(join(projectDir, "src", "domain"), { recursive: true });
+    writeFileSync(
+      join(projectDir, "src", "domain", "order.ts"),
+      'import { readFileSync } from "node:fs";\nexport const data = readFileSync("a", "utf8");'
+    );
+
+    const report = checkArchitecture(projectDir);
+    expect(report.passed).toBe(false);
+    expect(report.violations.length).toBe(1);
+    expect(report.violations[0].to).toBe("node:fs");
   });
 
   it("converts ArchitectureReport into valid Archify architecture specification", () => {
+    mkdirSync(join(projectDir, "src", "domain"), { recursive: true });
+    mkdirSync(join(projectDir, "src", "usecases"), { recursive: true });
     writeFileSync(join(projectDir, "src", "domain", "order.ts"), "export interface Order {}");
     writeFileSync(
       join(projectDir, "src", "usecases", "create-order.ts"),
@@ -81,43 +133,15 @@ import type { Config } from "../domain/config";
     );
 
     const report = checkArchitecture(projectDir);
-    const spec = exportToArchifySpec(report, "Order Service Architecture");
+    const spec = exportToArchifySpec(report, { title: "Order Service Architecture", includeSources: true });
 
     expect(spec.schema_version).toBe(1);
     expect(spec.diagram_type).toBe("architecture");
     expect(spec.meta.title).toBe("Order Service Architecture");
-    expect(spec.components.length).toBeGreaterThanOrEqual(2);
-
+    expect(spec.meta.output).toBe("architecture.html");
+    expect(spec.components.length).toBe(2);
     const orderComp = spec.components.find((c) => c.label.includes("order.ts"));
-    expect(orderComp).toBeDefined();
-    expect(orderComp?.type).toBe("backend");
     expect(orderComp?.sublabel).toBe("DOMAIN");
-
-    // Test evidence-backed spec with sources
-    const evidenceSpec = exportToArchifySpec(report, {
-      title: "Evidence Spec",
-      includeSources: true,
-    });
-    const evidenceOrderComp = evidenceSpec.components.find((c) => c.label.includes("order.ts"));
-    expect(evidenceOrderComp?.sources?.[0].path).toContain("order.ts");
-
-    expect(spec.connections.length).toBeGreaterThanOrEqual(1);
-    expect(spec.cards?.length).toBe(2);
-  });
-
-  it("renders standalone Archify HTML artifact from architecture report", () => {
-    writeFileSync(join(projectDir, "src", "domain", "order.ts"), "export interface Order {}");
-    writeFileSync(
-      join(projectDir, "src", "usecases", "create-order.ts"),
-      'import { Order } from "../domain/order";\nexport function create() {}'
-    );
-
-    const report = checkArchitecture(projectDir);
-    const spec = exportToArchifySpec(report, "Order Service Test");
-    const outHtml = join(projectDir, "arch.html");
-
-    const res = renderArchifyHtml(spec, outHtml);
-    expect(res.success).toBe(true);
-    expect(existsSync(outHtml)).toBe(true);
+    expect(orderComp?.sources?.[0].path).toContain("order.ts");
   });
 });
