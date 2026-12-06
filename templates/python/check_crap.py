@@ -6,17 +6,76 @@ Threshold: CRAP(m) <= 8.0
 """
 
 import argparse
+import ast
 import json
-import os
 import subprocess
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 
 try:
-    from radon.complexity import cc_visit
+    from radon.complexity import cc_visit  # type: ignore
 except ImportError:
-    sys.stderr.write("radon not installed. Run 'uv add --dev radon'\n")
-    sys.exit(1)
+    cc_visit = None
+
+
+@dataclass
+class ComplexityBlock:
+    name: str
+    lineno: int
+    endline: int
+    complexity: int
+
+
+def compute_node_complexity(func_node: ast.AST) -> int:
+    complexity = 1
+    stack = list(ast.iter_child_nodes(func_node))
+    while stack:
+        node = stack.pop()
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            continue
+        if isinstance(node, (ast.If, ast.For, ast.AsyncFor, ast.While, ast.ExceptHandler, ast.IfExp)):
+            complexity += 1
+        elif isinstance(node, ast.BoolOp):
+            complexity += max(1, len(node.values) - 1)
+        elif isinstance(node, ast.comprehension):
+            complexity += 1 + len(node.ifs)
+        elif hasattr(ast, "match_case") and isinstance(node, ast.match_case):
+            complexity += 1
+        stack.extend(ast.iter_child_nodes(node))
+    return complexity
+
+
+def extract_stdlib_blocks(code: str) -> list[ComplexityBlock]:
+    tree = ast.parse(code)
+    blocks: list[ComplexityBlock] = []
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            end_line = getattr(node, "end_lineno", node.lineno) or node.lineno
+            blocks.append(
+                ComplexityBlock(
+                    name=node.name,
+                    lineno=node.lineno,
+                    endline=end_line,
+                    complexity=compute_node_complexity(node),
+                )
+            )
+    blocks.sort(key=lambda b: b.lineno)
+    return blocks
+
+
+def visit_complexity_blocks(code: str) -> list[ComplexityBlock]:
+    if cc_visit is not None:
+        return [
+            ComplexityBlock(
+                name=b.name,
+                lineno=b.lineno,
+                endline=getattr(b, "endline", b.lineno),
+                complexity=b.complexity,
+            )
+            for b in cc_visit(code)
+        ]
+    return extract_stdlib_blocks(code)
 
 
 def calculate_crap(cc: int, coverage: float) -> float:
@@ -27,10 +86,8 @@ def calculate_crap(cc: int, coverage: float) -> float:
 def get_coverage_data(target_file: Path, cov_file: Path | None) -> dict[int, bool]:
     """Return map of line_number -> is_executed for target file."""
     if cov_file and cov_file.exists():
-        with open(cov_file, "r", encoding="utf-8") as f:
-            data = json.load(f)
+        data = json.loads(cov_file.read_text(encoding="utf-8"))
     else:
-        # Run standard coverage CLI on the fly
         tmp_cov = Path(".scratch/crap_coverage.json")
         tmp_cov.parent.mkdir(parents=True, exist_ok=True)
         dot_cov = Path(".scratch/.coverage_crap")
@@ -64,10 +121,8 @@ def get_coverage_data(target_file: Path, cov_file: Path | None) -> dict[int, boo
             sys.stderr.write("Failed to generate coverage json\n")
             return {}
 
-        with open(tmp_cov, "r", encoding="utf-8") as f:
-            data = json.load(f)
+        data = json.loads(tmp_cov.read_text(encoding="utf-8"))
 
-    # Resolve target file in coverage json
     files_cov = data.get("files", {})
     resolved_key = None
     target_abs = target_file.resolve()
@@ -81,13 +136,10 @@ def get_coverage_data(target_file: Path, cov_file: Path | None) -> dict[int, boo
         return {}
 
     file_info = files_cov[resolved_key]
-    executed = set(file_info.get("executed_lines", []))
-    missing = set(file_info.get("missing_lines", []))
-
     line_map: dict[int, bool] = {}
-    for line in executed:
+    for line in file_info.get("executed_lines", []):
         line_map[line] = True
-    for line in missing:
+    for line in file_info.get("missing_lines", []):
         line_map[line] = False
     return line_map
 
@@ -99,7 +151,7 @@ def analyze_file(
     line_range: tuple[int, int] | None = None,
 ) -> dict:
     code = target_file.read_text(encoding="utf-8")
-    blocks = cc_visit(code)
+    blocks = visit_complexity_blocks(code)
     coverage_map = get_coverage_data(target_file, cov_file)
 
     reports = []
@@ -107,19 +159,14 @@ def analyze_file(
     max_crap = 0.0
 
     for b in blocks:
-        start_line = b.lineno
-        end_line = getattr(b, "endline", start_line)
+        if line_range is not None and not (line_range[0] <= b.lineno <= line_range[1]):
+            continue
 
-        if line_range is not None:
-            if not (line_range[0] <= start_line <= line_range[1]):
-                continue
-
-        func_lines = [l for l in range(start_line, end_line + 1) if l in coverage_map]
+        func_lines = [ln for ln in range(b.lineno, b.endline + 1) if ln in coverage_map]
         if func_lines:
-            covered_count = sum(1 for l in func_lines if coverage_map[l])
+            covered_count = sum(1 for ln in func_lines if coverage_map[ln])
             cov_ratio = covered_count / len(func_lines)
         else:
-            # If no coverage data captured for block, default to 0.0
             cov_ratio = 0.0 if coverage_map else 1.0
 
         crap = calculate_crap(b.complexity, cov_ratio)
@@ -128,7 +175,7 @@ def analyze_file(
         item = {
             "name": b.name,
             "line": b.lineno,
-            "end_line": end_line,
+            "end_line": b.endline,
             "complexity": b.complexity,
             "coverage": round(cov_ratio * 100, 1),
             "crap": crap,
@@ -147,7 +194,7 @@ def analyze_file(
     }
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(description="Calculate CRAP scores for a Python source file.")
     parser.add_argument("--file", "-f", required=True, type=Path, help="Target Python file")
     parser.add_argument("--threshold", "-t", type=float, default=8.0, help="CRAP threshold (default: 8.0)")
@@ -156,12 +203,11 @@ def main():
     parser.add_argument("--json", action="store_true", help="Output raw JSON")
 
     args = parser.parse_args()
-
     if not args.file.exists():
         sys.stderr.write(f"Error: File not found: {args.file}\n")
         sys.exit(1)
 
-    line_range = tuple(args.range) if args.range else None
+    line_range = (args.range[0], args.range[1]) if args.range else None
     result = analyze_file(args.file, args.cov_file, args.threshold, line_range=line_range)
 
     if args.json:
