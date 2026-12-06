@@ -169,18 +169,39 @@ function parseLineRange(args: string[]): [number, number] | undefined {
   return [parseInt(args[idx + 1], 10), parseInt(args[idx + 2], 10)];
 }
 
+function printMutationFailures(report: ReturnType<typeof evaluateFileMutation>): void {
+  if (report.survivors.length > 0) {
+    console.error(`\nFAIL: ${report.survivors.length} mutant(s) survived on tested lines:`);
+    for (const s of report.survivors) {
+      console.error(`  - Line ${s.line} [${s.mutatorName}]: '${s.originalSnippet}' -> '${s.mutatedSnippet}'`);
+    }
+  }
+  const uncovered = report.noCoverageMutants ?? [];
+  if (uncovered.length > 0) {
+    console.error(`\nFAIL: ${uncovered.length} mutant(s) on uncovered lines (no-coverage):`);
+    for (const u of uncovered) {
+      console.error(`  - Line ${u.line} [${u.mutatorName}]: '${u.originalSnippet}'`);
+    }
+  }
+}
+
 function handleCheckMutation(args: string[]): number {
   const positional = args[1] && !args[1].startsWith("--") ? args[1] : undefined;
   const filePath = getFlagValue(args, "--file") ?? positional;
   if (!filePath) {
-    console.error("Usage: bob-harness check-mutation --file <path> [--range <start> <end>] [--diff]");
+    console.error(
+      "Usage: bob-harness check-mutation --file <path> [--test-cmd <cmd>] [--diff] [--base <ref>] [--range <start> <end>] [--lcov <path>]"
+    );
     return 1;
   }
 
   const useGitDiff = args.includes("--diff") || args.includes("--git-diff");
   const report = evaluateFileMutation(filePath, {
     useGitDiff,
+    baseRef: getFlagValue(args, "--base"),
+    testCommand: getFlagValue(args, "--test-cmd"),
     lineRange: parseLineRange(args),
+    lcovData: resolveCliLcovData(args),
   });
 
   console.log(`\nMutation Report for ${filePath}:`);
@@ -188,14 +209,15 @@ function handleCheckMutation(args: string[]): number {
   console.log(`Score: ${report.mutationScore}% (${report.killedMutants}/${report.totalMutants} killed)`);
 
   if (report.passed) {
-    console.log("PASS: 100% mutant kill rate achieved.");
+    console.log(
+      report.totalMutants === 0
+        ? "PASS: 0/0 mutants in scope (no modified lines or mutable operators)."
+        : "PASS: 100% mutant kill rate achieved."
+    );
     return 0;
   }
 
-  console.error(`\nFAIL: ${report.survivors.length} mutant(s) survived:`);
-  for (const s of report.survivors) {
-    console.error(`  - Line ${s.line} [${s.mutatorName}]: '${s.originalSnippet}' -> '${s.mutatedSnippet}'`);
-  }
+  printMutationFailures(report);
   return 1;
 }
 

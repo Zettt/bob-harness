@@ -51,6 +51,10 @@ export interface Mutant {
   mutatorName: string;
   originalSnippet: string;
   mutatedSnippet: string;
+  startOffset?: number;
+  endOffset?: number;
+  replacement?: string;
+  status?: "killed" | "survived" | "no-coverage";
   killed: boolean;
   output?: string;
 }
@@ -60,6 +64,7 @@ export interface MutationReport {
   totalMutants: number;
   killedMutants: number;
   survivedMutants: number;
+  noCoverageMutants?: Mutant[];
   mutationScore: number;
   passed: boolean;
   survivors: Mutant[];

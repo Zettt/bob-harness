@@ -90,4 +90,33 @@ describe("CLI Surface & Guardrails", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it("check-mutation supports --test-cmd and reports 0 mutants cleanly on empty --diff", () => {
+    const dir = mkdtempSync(join(tmpdir(), "bob-cli-mut-"));
+    try {
+      spawnSync("git", ["init", "-b", "main"], { cwd: dir });
+      spawnSync("git", ["config", "user.email", "test@bob.local"], { cwd: dir });
+      spawnSync("git", ["config", "user.name", "BobTest"], { cwd: dir });
+
+      const srcFile = join(dir, "val.ts");
+      const testFile = join(dir, "val.test.ts");
+      writeFileSync(srcFile, "export const ok = (n: number) => n >= 5;\n");
+      writeFileSync(
+        testFile,
+        'import { expect, test } from "bun:test";\nimport { ok } from "./val";\ntest("ok", () => { expect(ok(5)).toBe(true); expect(ok(4)).toBe(false); });\n'
+      );
+      spawnSync("git", ["add", "."], { cwd: dir });
+      spawnSync("git", ["commit", "-m", "init"], { cwd: dir });
+
+      const cleanDiffRes = runCli(["check-mutation", "--file", srcFile, "--diff", "--test-cmd", `bun test ${testFile}`], dir);
+      expect(cleanDiffRes.status).toBe(0);
+      expect(cleanDiffRes.stdout).toContain("0/0");
+
+      const fullRes = runCli(["check-mutation", "--file", srcFile, "--test-cmd", `bun test ${testFile}`], dir);
+      expect(fullRes.status).toBe(0);
+      expect(fullRes.stdout).toContain("1/1 killed");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });
